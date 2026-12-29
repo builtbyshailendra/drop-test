@@ -1,0 +1,70 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  code:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with: { go-version-file: go.mod, check-latest: true }
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet ./... && go vet -tags e2e ./e2e
+      - run: go run honnef.co/go/tools/cmd/staticcheck@latest -tags e2e ./...
+      - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - run: go test -race ./internal/...
+      - run: for os in darwin windows; do GOOS=$os go build -o /dev/null .; done
+
+  mistakes:
+    name: planted mistakes on ${{ matrix.kubernetes || 'the newest Kubernetes' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        kubernetes: ["", "kindest/node:v1.32.2"]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with: { go-version-file: go.mod, check-latest: true }
+      - run: kind create cluster ${{ matrix.kubernetes && format('--image {0}', matrix.kubernetes) }} --wait 2m && kubectl version
+      - run: |
+          docker build -q -t shop:test -f shop/Dockerfile .
+          docker pull -q busybox:1.37
+          kind load docker-image shop:test busybox:1.37
+      - name: Name every planted mistake, and repair it
+        run: go test -tags e2e ./e2e -v -timeout 35m
+      - name: Compare the blame with the kernel's own records
+        run: |
+          docker exec kind-control-plane sh -c 'command -v conntrack' && kubectl create namespace blame && kubectl -n blame apply -f e2e/shop.yaml && kubectl -n blame rollout status deploy/shop
+          go build -o drop-test . && python3 e2e/blame.py --kernel "docker exec kind-control-plane" \
+            ./drop-test deploy/shop -n blame --no-fix --helper-image copy:busybox:1.37 --json blame.json
+
+  action:
+    name: the action, the way others use it
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          kind create cluster --wait 2m
+          docker build -q -t shop:test -f shop/Dockerfile . && kind load docker-image shop:test
+          kubectl apply -f e2e/shop.yaml && kubectl rollout status deploy/shop
+      - id: first
+        uses: ./
+        continue-on-error: true
+        with: { deployment: shop }
+      - name: The tutorial deployment has to fail
+        run: test "${{ steps.first.outcome }}" = failure && test -s "${{ steps.first.outputs.report }}"
+      - name: And with the patch it has to pass
+        run: kubectl patch deployment shop --patch-file "$RUNNER_TEMP/drop-test.patch.yaml" && kubectl rollout status deploy/shop
+      - uses: ./
+        with: { deployment: shop }
