@@ -26,6 +26,9 @@ jobs:
           cd out && sha256sum * > SHA256SUMS
       - run: gh release upload "$TAG" out/* --clobber
         env: { GH_TOKEN: "${{ github.token }}", TAG: "${{ github.event.release.tag_name }}" }
+      - name: Point the short tag (v1) at this release, for those who use the action
+        env: { VERSION: "${{ github.event.release.tag_name }}" }
+        run: git tag -f "${VERSION%%.*}" && git push -f origin "${VERSION%%.*}"
   image:
     runs-on: ubuntu-24.04
     steps:
