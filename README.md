@@ -1,0 +1,118 @@
+# Drop Test
+
+Your deployment works. But does it lose requests every time you update it?
+
+Drop Test makes a copy of your deployment, sends it requests, and rolls out a new version in the middle of them. It counts the requests that get lost, explains every one, and writes the fix. Then it tries the fix on the copy to prove that it works.
+
+![For each pod, one bar for the time when Kubernetes sends it traffic and one for the time when it answers. Requests are lost where the bars don't match.](docs/report.png)
+
+**That picture is the whole idea.** For each pod there are two bars: when Kubernetes sends it traffic, and when it answers. Requests get lost where the first bar sticks out. [See the full report](https://builtbyshailendra.github.io/drop-test/).
+
+```
+$ drop-test deploy/shop
+Working on a copy of shop with 3 pods. Your deployment isn't touched.
+Rolling out a new version while 100 requests a second come in...
+
+  95 of 923 requests were lost while a new version was rolled out.
+
+  Why
+      55  New pods get traffic up to 1.5 s before they listen.
+          There is no readiness probe, so Kubernetes thinks a pod is ready as soon as its
+          program starts.
+      39  Old pods stop answering while requests are still on their way to them, for up to 0.7 s.
+          ...
+Trying a fix on the copy: A readiness probe on /, so a pod only gets traffic when that works. Wait 5 seconds before stopping. ...
+
+  0 of 2,097 requests were lost while a new version was rolled out. So the true share is very likely below 0.14%.
+```
+
+## Use it
+
+You need `kubectl` that can reach your cluster, and Go to build it:
+
+```
+go install github.com/builtbyshailendra/drop-test@latest
+drop-test deploy/shop --path /cart
+```
+
+There are ready-made programs under [Releases](https://github.com/builtbyshailendra/drop-test/releases). Choose a `--path` that does real work, because `/health` often says yes too early.
+
+`--do scale` scales down and up again, and `--do evict` evicts a pod like a node drain does. `--html report.html` writes the report with pictures.
+
+### In your checks on GitHub
+
+The job fails if a rollout loses requests, and the summary shows why and how to fix it.
+
+```yaml
+- uses: builtbyshailendra/drop-test@v1
+  with:
+    deployment: shop
+    path: /cart
+```
+
+The deployment has to run already, for example in a [kind](https://kind.sigs.k8s.io) cluster that an earlier step made.
+
+## What it finds
+
+I planted eleven mistakes in a small web shop on a real cluster, one at a time. Drop Test has to name each one. Where a setting can solve it, its fix has to bring the losses to zero. A twelfth shop is healthy, and there it has to stay quiet. All of this runs again on every change, on two versions of Kubernetes.
+
+<!-- mistakes -->
+| Planted mistake | Lost | What Drop Test said | Lost with its fix |
+|---|--:|---|--:|
+| No probe and no wait, straight from a tutorial | 107 of 914 | New pods get traffic before they listen, and old pods stop too soon | 0 of 2,097 |
+| No readiness probe | 76 of 1,355 | New pods get traffic before they listen | 0 of 2,098 |
+| A readiness probe that says yes too early | 59 of 1,818 | The probe asks for `/alive`, which says yes before `/` works | 0 of 2,679 |
+| No wait before the stop | 30 of 1,235 | Old pods stop while requests are still on their way | 0 of 1,796 |
+| Too little time to finish | 5 of 1,817 | Pods get 5 s to finish, and some requests need longer | 0 of 2,399 |
+| All pods replaced at once | 136 of 1,395 | For a while no pod at all got traffic | 0 of 1,836 |
+| A single pod that goes before the new one is there | 26 of 1,515 | For a while no pod at all got traffic | 0 of 2,117 |
+| Four of five pods away at a time | 277 of 1,380 | Too few pods were left, and they couldn't keep up | 0 of 1,813 |
+| A liveness probe that kills pods before they are up | all pods down | New pods never become ready, and a restart would end the same way | 0 of 4,103 |
+| A program that ignores the signal to stop | 0 of 1,917 | Pods are killed after 6 s each time. Shows what to change in the program | |
+| Errors that were there before the rollout | 53 of 1,796 | That has to be solved first | |
+| Nothing, the shop is healthy | 0 of 1,797 | Nothing | |
+<!-- /mistakes -->
+
+Three of these surprised me:
+
+- **Waiting before the stop doesn't help open connections.** Everybody recommends a `preStop` sleep. It moves new connections away, but a connection that's already open stays with its old pod until the end. Only the program itself can end it cleanly.
+- **The first rollout with the fix still loses requests.** The old pods still leave in the old way. The second rollout is the clean one.
+- **One pod, taken away before the new one is there, can still lose nothing.** While no other pod is ready, Kubernetes keeps sending requests to the one that's leaving. That works as long as it waits longer than the new one needs to start.
+
+## How sure is it?
+
+**The count** is measured. Requests go out at a steady pace, half of them over new connections and half over open ones. "0 lost" comes with a limit: after 2,000 good requests, the true share is very likely below 0.15%.
+
+**The reasons** come from two things that are watched for each pod, 50 times a second: is it in the service, and does it answer? I checked the reasons against the kernel, which writes down where it sends each new connection. For 384 of 407 lost requests, Drop Test blamed the right side, old pods or new pods. The other 23 fell into moments when an old pod and a new one were both deaf. Then nobody can tell from outside which of them got a request, so they share the blame equally. That keeps the totals right: 11 of those mistakes went one way and 12 the other.
+
+**A request that is sent twice isn't counted as lost.** When an open connection closes at the very moment it's used again, HTTP lets a client send a GET once more, and browsers and most libraries do. The report says how often that happened. With `--method POST` it counts as lost.
+
+## What it does to your cluster
+
+- It creates a second deployment, a second service and a small helper pod in the same namespace, and removes them at the end. If it's interrupted, `drop-test clean` does that.
+- The copy has other labels than the original, so no real traffic reaches it. It uses the same secrets, settings and database as the original. Only ask for pages that are safe to ask for.
+- It needs the rights to create deployments, services and pods, and to run a program in a pod.
+- `--live` restarts the real deployment instead. That's meant for test clusters. The fix is then only shown, not tried.
+
+## What it can't do
+
+- It knows HTTP/1.1 without encryption, from inside the cluster. It doesn't see what a load balancer or an ingress in front of the service does.
+- It needs a deployment. StatefulSets and DaemonSets aren't supported.
+- A copy that needs its own disk may not start. Then use `--live` in a test cluster.
+- On clusters where Kubernetes is older than 1.30, the fix needs a `sleep` program inside your image.
+
+## How it's built
+
+Go, without any library outside the standard one. It talks to the cluster through `kubectl proxy`, so every way of signing in that works for `kubectl` works here too.
+
+| | |
+|---|---|
+| [internal/agent](internal/agent) | Runs in the helper pod: sends the requests, and knocks on every pod |
+| [internal/trial](internal/trial) | Makes the copy, makes the change, and puts everything on one timeline |
+| [internal/why](internal/why) | Finds the reason for each lost request |
+| [internal/fix](internal/fix) | Turns reasons into a patch, or into advice for the program |
+| [e2e](e2e) | The planted mistakes, and the comparison with the kernel |
+
+One trap that I fell into: my knocks used to share the range of local ports with the test requests. The kernel then mixed up some of the connections, and Drop Test caused losses that it couldn't explain. Now knocks have their own range, and every trial gets a new helper pod.
+
+MIT licence.

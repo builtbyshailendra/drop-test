@@ -1,0 +1,58 @@
+name: Drop Test
+description: Fails when a rollout of your Kubernetes deployment loses requests, says why, and shows the fix.
+branding:
+  icon: arrow-down-circle
+  color: red
+inputs:
+  deployment:
+    description: The deployment to test. It has to run already, and a service has to be in front of it.
+    required: true
+  namespace:
+    description: Its namespace. Without it, the one that kubectl uses.
+    default: ""
+  path:
+    description: The page to ask for. Choose one that does real work.
+    default: /
+  do:
+    description: What to do to the pods, one of rollout, scale or evict.
+    default: rollout
+  rate:
+    description: Requests a second.
+    default: "100"
+  allow:
+    description: How many lost requests are fine.
+    default: "0"
+  args:
+    description: More flags for drop-test, such as "--service web --port 8080".
+    default: ""
+outputs:
+  report:
+    description: The report with pictures, as an HTML file. Upload it as an artifact to keep it.
+    value: ${{ steps.test.outputs.report }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v6
+      with:
+        go-version-file: ${{ github.action_path }}/go.mod
+        check-latest: true
+        cache: false
+    - shell: bash
+      working-directory: ${{ github.action_path }}
+      run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/drop-test" .
+    - id: test
+      shell: bash
+      env: # values reach the script as variables, so that nobody can smuggle a command in
+        DEPLOYMENT: ${{ inputs.deployment }}
+        NAMESPACE: ${{ inputs.namespace }}
+        PAGE: ${{ inputs.path }}
+        DO: ${{ inputs.do }}
+        RATE: ${{ inputs.rate }}
+        ALLOW: ${{ inputs.allow }}
+        MORE: ${{ inputs.args }}
+      run: |
+        echo "report=$RUNNER_TEMP/drop-test.html" >> "$GITHUB_OUTPUT"
+        read -ra more <<< "$MORE"
+        "$RUNNER_TEMP/drop-test" "$DEPLOYMENT" -n "$NAMESPACE" --path "$PAGE" --do "$DO" --rate "$RATE" --allow "$ALLOW" \
+          --helper-image copy:busybox:1.37 --html "$RUNNER_TEMP/drop-test.html" --markdown "$GITHUB_STEP_SUMMARY" \
+          --patch "$RUNNER_TEMP/drop-test.patch.yaml" "${more[@]}"

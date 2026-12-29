@@ -1,0 +1,31 @@
+# The kind of deployment that a tutorial gives you. It works. It also loses requests every time it's updated.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shop
+spec:
+  replicas: 3
+  selector:
+    matchLabels: {app: shop}
+  template:
+    metadata:
+      labels: {app: shop}
+    spec:
+      containers:
+        - name: shop
+          image: shop:test
+          imagePullPolicy: Never
+          env:
+            - {name: START, value: "1.5"}
+            - {name: ON_SIGTERM, value: die}
+          ports:
+            - {name: http, containerPort: 8080}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: shop
+spec:
+  selector: {app: shop}
+  ports:
+    - {port: 80, targetPort: http}
