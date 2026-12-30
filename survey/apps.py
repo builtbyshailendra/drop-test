@@ -3,6 +3,7 @@
 Each one is installed from its official Helm chart, with two pods. The rest stays as the chart has it, unless it's needed
 to run the program here. Everything that differs from the chart's own defaults is written down in this file.
 
+about       what it does when it's told to stop
 chart       the name, and the place it comes from
 version     the newest one on the day of the test
 values      what differs from the defaults
@@ -71,6 +72,7 @@ APPS = {
     # ---- gateways ----
     "ingress-nginx": {
         "title": "ingress-nginx", "group": "gateway", "site": "https://github.com/kubernetes/ingress-nginx", "note": "Retired in March 2026",
+        "about": "Finishes its work, but takes no new requests from the moment it's told to stop. The setting for a wait exists, and it's 0.",
         "chart": ["ingress-nginx", "https://kubernetes.github.io/ingress-nginx"], "version": "4.15.1",
         "values": """
 controller:
@@ -81,11 +83,13 @@ controller:
         "also": ingresses("nginx"), "deployment": "ingress-nginx-controller", "service": "ingress-nginx-controller", "port": "http",
         "fix": """
 controller:
-  extraArgs: {shutdown-grace-period: 5}
+  extraArgs:
+    shutdown-grace-period: 5
 """,
     },
     "traefik": {
         "title": "Traefik", "group": "gateway", "site": "https://github.com/traefik/traefik",
+        "about": "Since chart 42.4.0 it takes new requests for 5 more seconds. But then it gives the open ones 10 seconds, although its pod has 60.",
         "chart": ["traefik", "https://traefik.github.io/charts"], "version": None,
         "values": """
 deployment: {replicas: 2}
@@ -96,11 +100,20 @@ service: {spec: {type: ClusterIP}}
 ports: {web: {transport: {lifeCycle: {requestAcceptGraceTimeout: 0}}}}
 """],
         "fix": """
-ports: {web: {transport: {lifeCycle: {graceTimeOut: 50s}}}}
+ports:
+  web:
+    transport:
+      lifeCycle:
+        graceTimeOut: 50s
+  websecure:
+    transport:
+      lifeCycle:
+        graceTimeOut: 50s
 """,
     },
     "nginx-ingress": {
         "title": "NGINX Ingress Controller", "group": "gateway", "site": "https://github.com/nginx/kubernetes-ingress", "note": "by F5",
+        "about": "NGINX finishes its work, but it takes no new requests from the moment it's told to stop.",
         "chart": ["oci://ghcr.io/nginx/charts/nginx-ingress", None], "version": None,
         "values": """
 controller:
@@ -110,12 +123,16 @@ controller:
         "also": ingresses("nginx"), "deployment": "nginx-ingress-controller", "service": "nginx-ingress-controller", "port": "http",
         "fix": """
 controller:
-  lifecycle: {preStop: {sleep: {seconds: 5}}}
+  lifecycle:
+    preStop:
+      sleep:
+        seconds: 5
 """,
     },
     "nginx-gateway-fabric": {
         "title": "NGINX Gateway Fabric", "group": "gateway", "site": "https://github.com/nginx/nginx-gateway-fabric", "note": "by F5",
         "first": [GATEWAY_API.format("v1.6.3")],
+        "about": "Its start script passes the signal to stop on to NGINX as TERM, and that means: drop everything now. QUIT would let it finish.",
         "chart": ["oci://ghcr.io/nginx/charts/nginx-gateway-fabric", None], "version": None,
         "values": """
 nginx:
@@ -135,13 +152,21 @@ spec:
         "update": """kubectl -n nginx-gateway-fabric patch gateway edge --type merge -p '{"spec":{"infrastructure":{"annotations":{"example.com/updated":"'$(date +%s)'"}}}}'""",
         "fix": """
 nginx:
-  pod: {terminationGracePeriodSeconds: 60}
+  pod:
+    terminationGracePeriodSeconds: 60
   container:
-    lifecycle: {preStop: {exec: {command: [/bin/sh, -c, "sleep 5; nginx -s quit; while pidof nginx > /dev/null; do sleep 1; done"]}}}
+    lifecycle:
+      preStop:
+        exec:
+          command:
+            - /bin/sh
+            - -c
+            - sleep 5; nginx -s quit; while pidof nginx > /dev/null; do sleep 1; done
 """,
     },
     "haproxy": {
         "title": "HAProxy Ingress Controller", "group": "gateway", "site": "https://github.com/haproxytech/kubernetes-ingress", "note": "by HAProxy Technologies",
+        "about": "Takes one more request over each open connection, and 25 seconds later it's ended from inside, although its pod has 60.",
         "chart": ["kubernetes-ingress", "https://haproxytech.github.io/helm-charts"], "version": None,
         "values": """
 controller:
@@ -150,11 +175,19 @@ controller:
         "also": ingresses("haproxy"), "deployment": "haproxy-kubernetes-ingress", "service": "haproxy-kubernetes-ingress", "port": "http",
         "fix": """
 controller:
-  lifecycle: {preStop: {sleep: {seconds: 5}}}
+  terminationGracePeriodSeconds: 75
+  lifecycle:
+    preStop:
+      exec:
+        command:
+          - /bin/sh
+          - -c
+          - sleep 5; kill -USR1 $(pidof haproxy); sleep 45
 """,
     },
     "kong": {
         "title": "Kong", "group": "gateway", "site": "https://github.com/Kong/kong",
+        "about": "Waits 15 seconds for requests that are still on their way, but then gives the open ones only 10.",
         "chart": ["ingress", "https://charts.konghq.com"], "version": None,
         "values": """
 gateway:
@@ -164,12 +197,16 @@ gateway:
         "also": ingresses("kong"), "deployment": "kong-gateway", "service": "kong-gateway-proxy", "port": "kong-proxy",
         "fix": """
 gateway:
-  lifecycle: {preStop: {exec: {command: [kong, quit, --wait=5, --timeout=60]}}}
+  lifecycle:
+    preStop:
+      exec:
+        command: [kong, quit, --wait=5, --timeout=60]
   terminationGracePeriodSeconds: 75
 """,
     },
     "apisix": {
         "title": "Apache APISIX", "group": "gateway", "site": "https://github.com/apache/apisix",
+        "about": "Sleeps for 30 seconds before it stops. That's all the time that its pod has, so it's killed right after.",
         "chart": ["apisix", "https://apache.github.io/apisix-helm-chart"], "version": None,
         "values": """
 replicaCount: 2
@@ -196,6 +233,7 @@ terminationGracePeriodSeconds: 90
     },
     "contour": {
         "title": "Contour", "group": "gateway", "site": "https://github.com/projectcontour/contour", "note": "with Envoy as a Deployment",
+        "about": "A second container waits until no request is left. There's nothing to do.",
         "chart": ["contour", "https://projectcontour.github.io/helm-charts"], "version": None,
         "values": """
 envoy:
@@ -209,6 +247,7 @@ envoy:
     },
     "envoy-gateway": {
         "title": "Envoy Gateway", "group": "gateway", "site": "https://github.com/envoyproxy/gateway",
+        "about": "A second container waits until no connection is left. There's nothing to do.",
         "chart": ["oci://docker.io/envoyproxy/gateway-helm", None], "version": None,
         "values": "",
         "also": """
@@ -243,6 +282,7 @@ spec:
         "title": "Istio gateway", "group": "gateway", "site": "https://github.com/istio/istio",
         "first": [["istio-base", "base", "https://blob.istio.io/istio-release/charts", "istio-system"],
                   ["istiod", "istiod", "https://blob.istio.io/istio-release/charts", "istio-system"]],
+        "about": "Takes new requests for 5 more seconds, and then it ends, with everything that's still open.",
         "chart": ["gateway", "https://blob.istio.io/istio-release/charts"], "version": None,
         "values": """
 replicaCount: 2
@@ -260,13 +300,15 @@ spec:
 """ + virtual_services("edge"),
         "deployment": "istio", "service": "istio", "port": "http2",
         "fix": """
-env: {EXIT_ON_ZERO_ACTIVE_CONNECTIONS: "true"}
+env:
+  EXIT_ON_ZERO_ACTIVE_CONNECTIONS: "true"
 terminationGracePeriodSeconds: 60
 """,
     },
     # ---- login ----
     "oauth2-proxy": {
         "title": "oauth2-proxy", "group": "login", "site": "https://github.com/oauth2-proxy/oauth2-proxy",
+        "about": "Finishes its work, but takes no new requests from the moment it's told to stop.",
         "chart": ["oauth2-proxy", "https://oauth2-proxy.github.io/manifests"], "version": None,
         "values": """
 replicaCount: 2
@@ -282,11 +324,15 @@ config:
 """,
         "deployment": "oauth2-proxy", "service": "oauth2-proxy", "port": "http",
         "fix": """
-lifecycle: {preStop: {sleep: {seconds: 5}}}
+lifecycle:
+  preStop:
+    sleep:
+      seconds: 5
 """,
     },
     "dex": {
         "title": "Dex", "group": "login", "site": "https://github.com/dexidp/dex",
+        "about": "Takes no new requests from the moment it's told to stop. Its chart has no value for a wait, so this needs a patch.",
         "chart": ["dex", "https://charts.dexidp.io"], "version": None,
         "values": """
 replicaCount: 2
@@ -296,10 +342,21 @@ config:
   enablePasswordDB: true
 """,
         "deployment": "dex", "service": "dex", "port": "http", "ask": {"path": "/dex/.well-known/openid-configuration"}, "long": None,
-        "fix": None, "patch": {"spec": {"template": {"spec": {"containers": [{"name": "dex", "lifecycle": {"preStop": {"sleep": {"seconds": 5}}}}]}}}},
+        "fix": None, "patch": """
+spec:
+  template:
+    spec:
+      containers:
+        - name: dex
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
+""",
     },
     "oathkeeper": {
         "title": "Ory Oathkeeper", "group": "login", "site": "https://github.com/ory/oathkeeper",
+        "about": "Takes no new requests from the moment it's told to stop, and gives the open ones 5 seconds. No setting changes that.",
         "chart": ["oathkeeper", "https://k8s.ory.sh/helm/charts"], "version": None,
         "values": """
 replicaCount: 2
@@ -315,13 +372,18 @@ oathkeeper:
 """,
         "deployment": "oathkeeper", "service": "oathkeeper-proxy", "port": "http",
         "fix": """
-deployment: {lifecycle: {preStop: {sleep: {seconds: 30}}}}
+deployment:
+  lifecycle:
+    preStop:
+      sleep:
+        seconds: 30
 """,
     },
     # ---- gateways for AI models ----
     "litellm": {
         "title": "LiteLLM", "group": "ai", "site": "https://github.com/BerriAI/litellm",
         "first": ["postgres"],
+        "about": "Takes no new requests from the moment it's told to stop.",
         "chart": ["oci://ghcr.io/berriai/litellm-helm", None], "version": None,
         "values": """
 replicaCount: 2
@@ -339,11 +401,15 @@ proxy_config:
 """,
         "deployment": "litellm", "service": "litellm", "port": "http", "rate": 25, **chat("shop", "/health/readiness", **KEY),
         "fix": """
-lifecycle: {preStop: {sleep: {seconds: 5}}}
+lifecycle:
+  preStop:
+    sleep:
+      seconds: 5
 """,
     },
     "bifrost": {
         "title": "Bifrost", "group": "ai", "site": "https://github.com/maximhq/bifrost",
+        "about": "Its chart waits 15 seconds, and leaves enough time to finish after that. There's nothing to do.",
         "chart": ["bifrost", "https://maximhq.github.io/bifrost/helm-charts"], "version": None,
         "values": """
 replicaCount: 2
@@ -362,6 +428,7 @@ bifrost:
     },
     "vllm-router": {
         "title": "vLLM production stack, router", "group": "ai", "site": "https://github.com/vllm-project/production-stack",
+        "about": "Takes no new requests from the moment it's told to stop. Its chart has no value for a wait, so this needs a patch.",
         "chart": ["vllm-stack", "https://vllm-project.github.io/production-stack"], "version": None,
         "values": """
 servingEngineSpec: {enableEngine: false}
@@ -370,12 +437,24 @@ routerSpec:
   serviceDiscovery: static
   staticBackends: http://shop.vllm-router.svc.cluster.local:80
   staticModels: shop
+  startupProbe: {failureThreshold: 60}  # the chart gives it 20 seconds to start, and that isn't always enough here
 """,
         "deployment": "vllm-router-deployment-router", "service": "vllm-router-router-service", "port": "router-sport", "rate": 25, **chat("shop", "/health"),
-        "fix": None, "patch": {"spec": {"template": {"spec": {"containers": [{"name": "router-container", "lifecycle": {"preStop": {"sleep": {"seconds": 5}}}}]}}}},
+        "fix": None, "patch": """
+spec:
+  template:
+    spec:
+      containers:
+        - name: router-container
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
+""",
     },
     "agentgateway": {
         "title": "agentgateway", "group": "ai", "site": "https://github.com/agentgateway/agentgateway",
+        "about": "Takes no new requests from the moment it's told to stop, and gives the open ones 5 seconds. The project's own controller sets 10 and 60, but this chart sets nothing.",
         "chart": ["oci://cr.agentgateway.dev/charts/agentgateway-standalone", None], "version": None,
         "values": """
 replicaCount: 2
@@ -390,12 +469,16 @@ config:
 """,
         "deployment": "agentgateway", "service": "agentgateway", "port": "http",
         "fix": """
-config: {config: {connectionMinTerminationDeadline: 5s, connectionTerminationDeadline: 28s}}
+config:
+  config:
+    connectionMinTerminationDeadline: 5s
+    connectionTerminationDeadline: 28s
 """,
     },
     # ---- others that everybody knows ----
     "argocd": {
         "title": "Argo CD", "group": "tool", "site": "https://github.com/argoproj/argo-cd",
+        "about": "Takes no new requests from the moment it's told to stop.",
         "chart": ["argo-cd", "https://argoproj.github.io/argo-helm"], "version": None,
         "values": """
 configs: {params: {server.insecure: true}}
@@ -407,22 +490,31 @@ redis: {image: {repository: docker.io/library/redis}}  # the chart's own source 
 """,
         "deployment": "argocd-server", "service": "argocd-server", "port": "http", "ask": {"path": "/api/version"}, "long": None,
         "fix": """
-server: {lifecycle: {preStop: {sleep: {seconds: 5}}}}
+server:
+  lifecycle:
+    preStop:
+      sleep:
+        seconds: 5
 """,
     },
     "grafana": {
         "title": "Grafana", "group": "tool", "site": "https://github.com/grafana/grafana",
+        "about": "Takes no new requests from the moment it's told to stop.",
         "chart": ["grafana", "https://grafana-community.github.io/helm-charts"], "version": None,
         "values": """
 replicas: 2
 """,
         "deployment": "grafana", "service": "grafana", "port": "service", "ask": {"path": "/login"}, "long": None,
         "fix": """
-lifecycleHooks: {preStop: {sleep: {seconds: 5}}}
+lifecycleHooks:
+  preStop:
+    sleep:
+      seconds: 5
 """,
     },
     "podinfo": {
-        "title": "podinfo", "group": "control", "site": "https://github.com/stefanprodan/podinfo", "note": "A small program that waits by itself before it stops. It has to lose nothing",
+        "title": "podinfo", "group": "control", "site": "https://github.com/stefanprodan/podinfo",
+        "about": "This one checks the test. It waits by itself before it stops, so it has to lose nothing.",
         "chart": ["podinfo", "https://stefanprodan.github.io/podinfo"], "version": None,
         "values": """
 replicaCount: 2

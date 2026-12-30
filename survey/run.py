@@ -184,7 +184,7 @@ def main():
         else:
             name, chart, repo, namespace = x
             install(name, chart, repo, namespace)
-    result = {"app": args.app, "title": app["title"], "group": app["group"], "site": app["site"], "note": app.get("note", ""), "rate": app.get("rate", 100), "cases": []}
+    result = {"app": args.app, "title": app["title"], "group": app["group"], "site": app["site"], "note": app.get("note", ""), "about": app["about"], "rate": app.get("rate", 100), "cases": []}
 
     def case(name, *values, patch=None):
         print(name, flush=True)
@@ -192,9 +192,9 @@ def main():
         if app.get("also"):
             apply(app["also"])
         if patch:
-            kubectl("patch", "deployment", app["deployment"], "--patch", json.dumps(patch))
+            kubectl("patch", "deployment", app["deployment"], "--patch", patch)
         quiet()
-        now = {"name": name, "values": [v.strip() for v in values], "patch": patch, "settings": settings()}
+        now = {"name": name, "values": [v.strip() for v in values], "patch": patch and patch.strip(), "settings": settings()}
         now["short"] = measure(name + " short", app.get("ask") or SHORT, "--rate", str(app.get("rate", 100)))
         # An answer that takes 20 seconds. Five of them begin every second, so about a hundred are on their way at any time.
         if app.get("long", LONG):
