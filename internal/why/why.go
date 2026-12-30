@@ -156,16 +156,22 @@ func one(t *trial.Timeline, r trial.Request, grace float64, n int) (reason, pod 
 	case agent.Cut, agent.CutIdle, agent.Incomplete:
 		// A program had it and dropped it. Which pod went away in the middle?
 		var best *trial.Pod
+		nearest := math.Inf(1)
 		for _, p := range t.Pods {
-			gone := min(trial.Last(p.Hears), p.Gone)
-			if p.Told == trial.Never || gone == trial.Never || from > gone+slack && r.Kind != agent.CutIdle {
+			stopped := min(trial.Last(p.Hears), p.Gone) // no new connections after that
+			if p.Told == trial.Never || stopped == trial.Never {
+				continue
+			}
+			// Over an open connection, a pod gets requests until its very end.
+			if from > stopped+slack && !r.Reused || from > p.Gone+slack && r.Kind != agent.CutIdle {
 				continue
 			}
 			if p.Told+grace-0.7 <= to && to <= p.Gone+2 {
 				return Killed, p.Name
 			}
-			if to >= gone-slack && to <= p.Gone+1 && (best == nil || math.Abs(to-gone) < math.Abs(to-min(trial.Last(best.Hears), best.Gone))) {
-				best = p
+			// Programs drop what they have when they stop listening, or when they end.
+			if near := min(math.Abs(to-stopped), math.Abs(to-p.Gone)); to >= stopped-slack && to <= p.Gone+1 && near < nearest {
+				best, nearest = p, near
 			}
 		}
 		if best != nil {
