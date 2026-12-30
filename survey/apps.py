@@ -135,8 +135,9 @@ spec:
         "update": """kubectl -n nginx-gateway-fabric patch gateway edge --type merge -p '{"spec":{"infrastructure":{"annotations":{"example.com/updated":"'$(date +%s)'"}}}}'""",
         "fix": """
 nginx:
+  pod: {terminationGracePeriodSeconds: 60}
   container:
-    lifecycle: {preStop: {sleep: {seconds: 5}}}
+    lifecycle: {preStop: {exec: {command: [/bin/sh, -c, "sleep 5; nginx -s quit; while pidof nginx > /dev/null; do sleep 1; done"]}}}
 """,
     },
     "haproxy": {
