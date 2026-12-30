@@ -22,6 +22,9 @@ type Fix struct {
 
 // For works out a fix for these findings. load says what was asked for, and version is the cluster's minor version.
 func For(f *why.Finding, d kube.Object, port any, load agent.Load, version int) *Fix {
+	if load.Check != "" {
+		load.Method, load.Path = "GET", load.Check
+	}
 	x := &Fix{Patch: kube.Object{}}
 	program := trial.Program(d, port)
 	container := kube.Object{}

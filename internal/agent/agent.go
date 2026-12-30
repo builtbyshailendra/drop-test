@@ -6,6 +6,7 @@ package agent
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -31,6 +32,7 @@ const (
 	CutIdle     = "cut-idle"     // the same, on a connection that had been used before and gave no byte of an answer
 	TooSlow     = "too-slow"     // connected, but no whole answer in time
 	ServerError = "server-error" // a 5xx answer, or another one than the one that was asked for
+	Incomplete  = "incomplete"   // an answer that looks fine, but the text that has to be in it is missing
 )
 
 // Load says what to send.
@@ -40,11 +42,13 @@ type Load struct {
 	Method  string            `json:"method"`
 	Path    string            `json:"path"`
 	Headers map[string]string `json:"headers,omitempty"`
-	Data    string            `json:"data,omitempty"`   // the body of every request
-	Expect  int               `json:"expect,omitempty"` // the only status that is a good answer. 0 means everything below 500
-	Rate    int               `json:"rate"`             // requests a second
-	Keep    int               `json:"keep"`             // connections that are kept open and used again, for half of the requests
-	Timeout int               `json:"timeout"`          // milliseconds
+	Data    string            `json:"data,omitempty"`    // the body of every request
+	Expect  int               `json:"expect,omitempty"`  // the only status that is a good answer. 0 means everything below 500
+	Contain string            `json:"contain,omitempty"` // a text that every good answer contains
+	Check   string            `json:"check,omitempty"`   // the page that shows if a pod works, if the one above is slow or expensive
+	Rate    int               `json:"rate"`              // requests a second
+	Keep    int               `json:"keep"`              // connections that are kept open and used again, for half of the requests
+	Timeout int               `json:"timeout"`           // milliseconds
 }
 
 // Command is a message to the agent.
@@ -74,6 +78,14 @@ type Request struct {
 	Status int    `json:"status,omitempty"`
 	Reused bool   `json:"reused,omitempty"` // it went over a connection that was already open
 	Twice  bool   `json:"twice,omitempty"`  // that connection closed without an answer, so it was sent again over a new one
+}
+
+// forKnocks is what every pod is asked for directly, to see if it works.
+func (l Load) forKnocks() Load {
+	if l.Check != "" {
+		l.Method, l.Path, l.Data, l.Contain = "GET", l.Check, "", ""
+	}
+	return l
 }
 
 // Knock says that a pod began or stopped answering. Serves is about whole, good answers, Listens about connections.
@@ -107,6 +119,16 @@ func (l Load) good(status int) bool {
 		return status == l.Expect
 	}
 	return status < 500
+}
+
+// read reads a whole answer, and says if the text that has to be there is in it.
+func (l Load) read(body io.Reader) (complete bool, err error) {
+	if l.Contain == "" {
+		_, err = io.Copy(io.Discard, body)
+		return true, err
+	}
+	b, err := io.ReadAll(body)
+	return bytes.Contains(b, []byte(l.Contain)), err
 }
 
 // ask writes a request to a connection.
@@ -257,7 +279,7 @@ func (a *agent) try(keep bool, deadline time.Time) Request {
 		c.Close()
 		return done(answerProblem(err, r.Reused, false))
 	}
-	_, err = io.Copy(io.Discard, res.Body)
+	complete, err := l.read(res.Body)
 	r.Status = res.StatusCode
 	if err != nil {
 		c.Close()
@@ -277,6 +299,9 @@ func (a *agent) try(keep bool, deadline time.Time) Request {
 	}
 	if !l.good(res.StatusCode) {
 		return done(ServerError)
+	}
+	if !complete {
+		return done(Incomplete)
 	}
 	return done(OK)
 }
@@ -348,7 +373,7 @@ func (a *agent) knock(ctx context.Context, name, addr string) {
 			at := now()
 			ok := false
 			if c, err := a.connect(addr); err == nil {
-				ok = ask(c, a.load)
+				ok = ask(c, a.load.forKnocks())
 			}
 			mu.Lock()
 			serves = ok
@@ -405,6 +430,6 @@ func ask(c net.Conn, l Load) bool {
 	if err != nil {
 		return false
 	}
-	_, err = io.Copy(io.Discard, res.Body)
-	return err == nil && l.good(res.StatusCode)
+	complete, err := l.read(res.Body)
+	return err == nil && complete && l.good(res.StatusCode)
 }

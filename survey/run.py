@@ -8,7 +8,7 @@ The programs are listed in survey/apps.py. The workflow "survey" on GitHub tests
 """
 import argparse, json, os, re, subprocess, sys, tempfile, time
 
-from apps import APPS, HOST
+from apps import APPS, LONG, SHORT
 
 args = argparse.ArgumentParser()
 args.add_argument("app", nargs="?")
@@ -128,19 +128,19 @@ def quiet():
     raise SystemExit("the old pods don't go away")
 
 
-def measure(name):
+def measure(name, ask, *more):
     """Updates the program several times, one after the other."""
-    ask = app.get("ask") or {"path": "/", "headers": {"Host": HOST}}
     words = [args.program, "deploy/" + app["deployment"], "-n", space, "--live", "--no-fix", "--patch", "", "--helper-image", args.helper,
-             "--service", app["service"], "--port", app["port"], "--path", ask["path"], "--expect", "200"]
+             "--service", app["service"], "--port", app["port"], "--path", ask["path"], "--expect", "200", *more]
     for k, v in ask.get("headers", {}).items():
         words += ["--header", f"{k}: {v}"]
-    if "data" in ask:
-        words += ["--data", ask["data"]]
+    for k in ("data", "check"):
+        if k in ask:
+            words += ["--" + k, ask[k]]
     runs = []
     for n in range(args.times):
         quiet()
-        file = os.path.join(args.raw, f"{args.app}-{name}-{n}.json")
+        file = os.path.join(args.raw, f"{args.app}-{name}-{n}.json".replace(" ", "-"))
         r = subprocess.run([*words, "--json", file], text=True, capture_output=True)
         if r.returncode > 1:
             raise SystemExit(f"{r.stdout[-3000:]}\n{r.stderr[-3000:]}")
@@ -187,9 +187,12 @@ def main():
         if patch:
             kubectl("patch", "deployment", app["deployment"], "--patch", json.dumps(patch))
         quiet()
-        s = settings()
-        runs = measure(name.replace(" ", "-"))
-        result["cases"].append({"name": name, "values": [v.strip() for v in values], "patch": patch, "settings": s, "runs": runs})
+        now = {"name": name, "values": [v.strip() for v in values], "patch": patch, "settings": settings()}
+        now["short"] = measure(name + " short", app.get("ask") or SHORT)
+        # An answer that takes 20 seconds. Five of them begin every second, so about a hundred are on their way at any time.
+        if app.get("long", LONG):
+            now["long"] = measure(name + " long", app.get("long", LONG), "--rate", "5", "--timeout", "60s", "--contain", "theend")
+        result["cases"].append(now)
 
     if app.get("before"):
         case(*app["before"])
@@ -208,11 +211,13 @@ def main():
             json.dump(result, f, indent=1)
     summary = [f"### {app['title']} {release['chart']} ({release['app_version']})", "", "| | Lost in each update | Why |", "|---|---|---|"]
     for c in result["cases"]:
-        why = {}
-        for r in c["runs"]:
-            for y in r["reasons"]:
-                why[y[2]] = why.get(y[2], 0) + y[1]
-        summary.append(f"| {c['name']} | {', '.join(str(r['lost']) + ' of ' + str(r['requests']) for r in c['runs'])} | {'<br>'.join(f'{n}: {w}' for w, n in why.items())} |")
+        for kind in ("short", "long"):
+            why = {}
+            for r in c.get(kind, []):
+                for y in r["reasons"]:
+                    why[y[2]] = why.get(y[2], 0) + y[1]
+            if kind in c:
+                summary.append(f"| {c['name']}, {kind} answers | {', '.join(str(r['lost']) + ' of ' + str(r['requests']) for r in c[kind])} | {'<br>'.join(f'{n}: {w}' for w, n in why.items())} |")
     if os.getenv("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
             f.write("\n".join(summary) + "\n")

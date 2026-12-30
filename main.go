@@ -50,7 +50,7 @@ It ends with 0 if nothing was lost, with 1 if something was, and with 2 if it co
 
 type options struct {
 	kubectl, cluster, namespace, service, port, path, method, do string
-	data                                                         string
+	data, contain, check                                         string
 	helper, html, json, markdown, patch                          string
 	rate, keep, replicas, allow, expect                          int
 	timeout, wait                                                time.Duration
@@ -95,6 +95,8 @@ func main() {
 	f.StringVar(&o.path, "path", "/", "the `page` to ask for")
 	f.StringVar(&o.method, "method", "", "the HTTP `method`. Without it GET, or POST if there is --data. Careful: a copy may share its database with the real thing")
 	f.StringVar(&o.data, "data", "", "the `body` of every request")
+	f.StringVar(&o.contain, "contain", "", "a `text` that every good answer contains, like the end of a long one")
+	f.StringVar(&o.check, "check", "", "the `page` that shows if a pod works. Without it the same as --path. For pages that are slow or cost money")
 	f.IntVar(&o.expect, "expect", 0, "the only `status` that is a good answer, like 200. Without it: everything below 500")
 	f.Var(o.headers, "header", "a `header` for every request, like \"Name: value\". Can be given more than once")
 	f.StringVar(&o.do, "do", "rollout", "what to do to the pods: rollout, scale or evict")
@@ -226,7 +228,7 @@ func run(ctx context.Context, name string, o options) (code int, err error) {
 	}
 	address := fmt.Sprintf("%s:%d", trial.Text(live, "spec", "clusterIP"), port)
 	lab := &trial.Lab{Kube: c, ID: id, Helper: h, Before: 3 * time.Second, After: 3 * time.Second, Timeout: o.wait,
-		Load: agent.Load{Host: name, Method: o.method, Path: o.path, Headers: o.headers, Data: o.data, Expect: o.expect, Rate: o.rate, Keep: o.keep, Timeout: int(o.timeout.Milliseconds())}}
+		Load: agent.Load{Host: name, Method: o.method, Path: o.path, Headers: o.headers, Data: o.data, Expect: o.expect, Contain: o.contain, Check: o.check, Rate: o.rate, Keep: o.keep, Timeout: int(o.timeout.Milliseconds())}}
 	t := trial.Target{Deployment: trial.Text(deployment, "metadata", "name"), Service: trial.Text(service, "metadata", "name"),
 		Labels: trial.Labels(trial.At(deployment, "spec", "selector", "matchLabels").(map[string]any)), Address: address, Port: target, Replicas: replicas}
 

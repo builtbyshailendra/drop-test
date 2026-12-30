@@ -58,8 +58,12 @@ func TestHowRequestsEnd(t *testing.T) {
 		}),
 		TooSlow:     server(t, func(net.Conn, int64) { time.Sleep(time.Second) }),
 		ServerError: server(t, func(c net.Conn, _ int64) { io.WriteString(c, "HTTP/1.1 503 No\r\nContent-Length: 0\r\n\r\n") }),
+		Incomplete:  server(t, func(c net.Conn, _ int64) { io.WriteString(c, "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nok, a") }),
 	} {
 		a := &agent{load: Load{Target: target, Method: "GET", Path: "/", Timeout: 300}, idle: make(chan *conn, 1)}
+		if want == Incomplete {
+			a.load.Contain = "and the end"
+		}
 		if r := a.one(false); r.Kind != want {
 			t.Errorf("%s, not %s", r.Kind, want)
 		}
@@ -94,6 +98,18 @@ func TestWhatIsSent(t *testing.T) {
 		if one := `POST shop.example /buy application/json {"n":1}`; len(asked) != 2 || asked[0] != one || asked[1] != one {
 			t.Errorf("asked %q", asked)
 		}
+	}
+}
+
+// Knocks come often, so they can ask for something cheaper.
+func TestKnocksCanAskForAnotherPage(t *testing.T) {
+	l := Load{Method: "POST", Path: "/buy", Data: "x", Contain: "bought", Expect: 200}
+	if k := l.forKnocks(); k.Method != "POST" || k.Path != "/buy" || k.Data != "x" || k.Contain != "bought" {
+		t.Errorf("without another page: %+v", k)
+	}
+	l.Check = "/alive"
+	if k := l.forKnocks(); k.Method != "GET" || k.Path != "/alive" || k.Data != "" || k.Contain != "" || k.Expect != 200 {
+		t.Errorf("%+v", k)
 	}
 }
 

@@ -3,7 +3,9 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"net/http"
 	"os"
@@ -20,6 +22,16 @@ func seconds(name string, otherwise float64) time.Duration {
 		otherwise = f
 	}
 	return time.Duration(otherwise * float64(time.Second))
+}
+
+// slowly sends an answer in n parts, one a second, and then its end.
+func slowly(w http.ResponseWriter, n int, part func(n int) string, end string) {
+	for i := range n {
+		io.WriteString(w, part(i+1))
+		w.(http.Flusher).Flush()
+		time.Sleep(time.Second)
+	}
+	io.WriteString(w, end)
 }
 
 func main() {
@@ -64,10 +76,26 @@ func main() {
 	})
 	// The same shop, as an AI model that always says the same. Gateways for AI models ask for this.
 	mux.HandleFunc("POST /v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+		var ask struct {
+			Stream bool `json:"stream"`
+			Tokens int  `json:"max_tokens"`
+		}
+		json.NewDecoder(r.Body).Decode(&ask)
+		if ask.Stream { // one word a second, like a slow model
+			w.Header().Set("Content-Type", "text/event-stream")
+			slowly(w, ask.Tokens, func(n int) string {
+				return fmt.Sprintf(`data: {"id":"shop","object":"chat.completion.chunk","created":1767052800,"model":"shop","choices":[{"index":0,"delta":{"role":"assistant","content":"word%d "},"finish_reason":null}]}`+"\n\n", n)
+			}, `data: {"id":"shop","object":"chat.completion.chunk","created":1767052800,"model":"shop","choices":[{"index":0,"delta":{"content":"theend"},"finish_reason":"stop"}]}`+"\n\ndata: [DONE]\n\n")
+			return
+		}
 		time.Sleep(work)
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, `{"id":"shop","object":"chat.completion","created":1767052800,"model":"shop","choices":[{"index":0,"finish_reason":"stop",`+
 			`"message":{"role":"assistant","content":"Hello"}}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`)
+	})
+	mux.HandleFunc("GET /slow", func(w http.ResponseWriter, r *http.Request) { // /slow?seconds=20
+		n, _ := strconv.Atoi(r.URL.Query().Get("seconds"))
+		slowly(w, n, func(n int) string { return fmt.Sprintln("word", n) }, "theend\n")
 	})
 	server := &http.Server{Addr: ":8080", Handler: mux}
 

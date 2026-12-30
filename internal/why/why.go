@@ -153,7 +153,7 @@ func one(t *trial.Timeline, r trial.Request, grace float64, n int) (reason, pod 
 		if p := ended(t, from, to); p != nil {
 			return Restarted, p.Name
 		}
-	case agent.Cut, agent.CutIdle:
+	case agent.Cut, agent.CutIdle, agent.Incomplete:
 		// A program had it and dropped it. Which pod went away in the middle?
 		var best *trial.Pod
 		for _, p := range t.Pods {

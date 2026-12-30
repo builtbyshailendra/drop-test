@@ -9,7 +9,8 @@ values      what differs from the defaults
 also        other objects that it needs, such as routes
 first       charts or files that have to be there before
 deployment, service, port    what to test
-ask         how to ask. Without it: GET / with the host shop.example, and only 200 is a good answer
+ask         a short question. Without it: GET / with the host shop.example. Only 200 is a good answer
+long        a question whose answer takes 20 seconds, and None if the program can't be asked one
 fix         the values that end the losses, or None if there are none or no value does it
 patch       if no value does it: a patch for the deployment, only to show what would help
 before      the values that bring an older default back, to compare
@@ -20,10 +21,10 @@ HOST = "shop.example"
 OTHERS = 200  # other routes, because a gateway with a single route has nothing to load when it starts
 
 
-def ingresses(name):
+def ingresses(name, **annotations):
     """A route to the shop, and 200 to others, as Ingress objects."""
     def one(name_, host):
-        return {"apiVersion": "networking.k8s.io/v1", "kind": "Ingress", "metadata": {"name": name_}, "spec": {"ingressClassName": name, "rules": [
+        return {"apiVersion": "networking.k8s.io/v1", "kind": "Ingress", "metadata": {"name": name_, "annotations": annotations}, "spec": {"ingressClassName": name, "rules": [
             {"host": host, "http": {"paths": [{"path": "/", "pathType": "Prefix", "backend": {"service": {"name": "shop", "port": {"number": 80}}}}]}}]}}
     return many(one)
 
@@ -49,8 +50,18 @@ def many(one):
     return json.dumps({"apiVersion": "v1", "kind": "List", "items": items})
 
 
-CHAT = {"path": "/v1/chat/completions", "data": json.dumps({"model": "shop", "messages": [{"role": "user", "content": "Hello"}]}),
-        "headers": {"Content-Type": "application/json", "Authorization": "Bearer sk-test"}}
+SHORT = {"path": "/", "headers": {"Host": HOST}}
+LONG = {"path": "/slow?seconds=20", "check": "/", "headers": {"Host": HOST}}
+
+
+def chat(model, check, **headers):
+    """The same two questions, the way a chat program asks an AI model. The long answer comes word by word."""
+    ask = {"model": model, "messages": [{"role": "user", "content": "Hello"}]}
+    both = {"path": "/v1/chat/completions", "check": check, "headers": {"Content-Type": "application/json", **headers}}
+    return {"ask": {**both, "data": json.dumps(ask)}, "long": {**both, "data": json.dumps({**ask, "stream": True, "max_tokens": 20})}}
+
+
+KEY = {"Authorization": "Bearer sk-test"}
 
 GATEWAY_API = "https://github.com/kubernetes-sigs/gateway-api/releases/download/{}/standard-install.yaml"
 
@@ -178,9 +189,10 @@ apisix:
 envoy:
   kind: deployment
   replicaCount: 2
-  service: {type: ClusterIP}
+  service: {type: ClusterIP, externalTrafficPolicy: ""}
 """,
-        "also": ingresses("contour"), "deployment": "contour-envoy", "service": "contour-envoy", "port": "http",
+        # without this, Contour ends every answer after 15 seconds, also when nothing is updated
+        "also": ingresses("contour", **{"projectcontour.io/response-timeout": "infinity"}), "deployment": "contour-envoy", "service": "contour-envoy", "port": "http",
         "fix": None,
     },
     "envoy-gateway": {
@@ -217,9 +229,9 @@ spec:
     },
     "istio": {
         "title": "Istio gateway", "group": "gateway", "site": "https://github.com/istio/istio",
-        "first": [["istio-base", "base", "https://istio-release.storage.googleapis.com/charts", "istio-system"],
-                  ["istiod", "istiod", "https://istio-release.storage.googleapis.com/charts", "istio-system"]],
-        "chart": ["gateway", "https://istio-release.storage.googleapis.com/charts"], "version": None,
+        "first": [["istio-base", "base", "https://blob.istio.io/istio-release/charts", "istio-system"],
+                  ["istiod", "istiod", "https://blob.istio.io/istio-release/charts", "istio-system"]],
+        "chart": ["gateway", "https://blob.istio.io/istio-release/charts"], "version": None,
         "values": """
 replicaCount: 2
 autoscaling: {enabled: false}
@@ -268,7 +280,7 @@ config:
   storage: {type: kubernetes, config: {inCluster: true}}
   enablePasswordDB: true
 """,
-        "deployment": "dex", "service": "dex", "port": "http", "ask": {"path": "/dex/.well-known/openid-configuration"},
+        "deployment": "dex", "service": "dex", "port": "http", "ask": {"path": "/dex/.well-known/openid-configuration"}, "long": None,
         "fix": None, "patch": {"spec": {"template": {"spec": {"containers": [{"name": "dex", "lifecycle": {"preStop": {"sleep": {"seconds": 5}}}}]}}}},
     },
     "oathkeeper": {
@@ -310,7 +322,7 @@ proxy_config:
     - model_name: shop
       litellm_params: {model: openai/shop, api_base: "http://shop/v1", api_key: none}
 """,
-        "deployment": "litellm", "service": "litellm", "port": "http", "ask": CHAT,
+        "deployment": "litellm", "service": "litellm", "port": "http", **chat("shop", "/health/readiness", **KEY),
         "fix": """
 lifecycle: {preStop: {sleep: {seconds: 5}}}
 """,
@@ -323,13 +335,14 @@ replicaCount: 2
 image: {tag: v2.4.0}
 storage: {persistence: {enabled: false}}
 bifrost:
+  client: {enforceAuthOnInference: false}
   providers:
     openai:
       keys: [{name: test, value: sk-test, weight: 1, models: ["*"]}]
       network_config: {base_url: "http://shop", allow_private_network: true}
 """,
         "deployment": "bifrost", "service": "bifrost", "port": "http",
-        "ask": {**CHAT, "data": CHAT["data"].replace('"shop"', '"openai/shop"')},
+        **chat("openai/shop", "/health"),
         "fix": None,
     },
     "vllm-router": {
@@ -340,10 +353,10 @@ servingEngineSpec: {enableEngine: false}
 routerSpec:
   replicaCount: 2
   serviceDiscovery: static
-  staticBackends: http://shop
+  staticBackends: http://shop.vllm-router.svc.cluster.local:80
   staticModels: shop
 """,
-        "deployment": "vllm-router-deployment-router", "service": "vllm-router-router-service", "port": "router-sport", "ask": CHAT,
+        "deployment": "vllm-router-deployment-router", "service": "vllm-router-router-service", "port": "router-sport", **chat("shop", "/health"),
         "fix": None, "patch": {"spec": {"template": {"spec": {"containers": [{"name": "router-container", "lifecycle": {"preStop": {"sleep": {"seconds": 5}}}}]}}}},
     },
     "agentgateway": {
@@ -361,7 +374,9 @@ config:
             - backends: [{host: "shop:80"}]
 """,
         "deployment": "agentgateway", "service": "agentgateway", "port": "http",
-        "fix": None,
+        "fix": """
+config: {config: {connectionMinTerminationDeadline: 5s}}
+""",
     },
     # ---- others that everybody knows ----
     "argocd": {
@@ -373,8 +388,9 @@ server: {replicas: 2}
 dex: {enabled: false}
 notifications: {enabled: false}
 applicationSet: {replicas: 0}
+redis: {image: {repository: docker.io/library/redis}}  # the chart's own source limits downloads
 """,
-        "deployment": "argocd-server", "service": "argocd-server", "port": "http", "ask": {"path": "/api/version"},
+        "deployment": "argocd-server", "service": "argocd-server", "port": "http", "ask": {"path": "/api/version"}, "long": None,
         "fix": """
 server: {lifecycle: {preStop: {sleep: {seconds: 5}}}}
 """,
@@ -385,7 +401,7 @@ server: {lifecycle: {preStop: {sleep: {seconds: 5}}}}
         "values": """
 replicas: 2
 """,
-        "deployment": "grafana", "service": "grafana", "port": "service", "ask": {"path": "/login"},
+        "deployment": "grafana", "service": "grafana", "port": "service", "ask": {"path": "/login"}, "long": None,
         "fix": """
 lifecycleHooks: {preStop: {sleep: {seconds: 5}}}
 """,
@@ -396,7 +412,7 @@ lifecycleHooks: {preStop: {sleep: {seconds: 5}}}
         "values": """
 replicaCount: 2
 """,
-        "deployment": "podinfo", "service": "podinfo", "port": "http",
+        "deployment": "podinfo", "service": "podinfo", "port": "http", "long": None,
         "fix": None,
     },
 }
