@@ -222,3 +222,25 @@ func TestPlantedMistakes(t *testing.T) {
 		})
 	}
 }
+
+// People can make the update with their own command. Here it's one that changes a setting.
+func TestYourOwnCommand(t *testing.T) {
+	ns := fmt.Sprintf("dt-%d", time.Now().UnixMilli()%1e8)
+	kube(t, "", "create", "namespace", ns)
+	defer kube(t, "", "delete", "namespace", ns, "--wait=false")
+	h := habits{env: map[string]string{"START": "1", "ON_SIGTERM": "finish"}, probe: "/"}
+	kube(t, h.yaml(), "apply", "-n", ns, "-f", "-")
+	kube(t, "", "rollout", "status", "deploy/shop", "-n", ns, "--timeout=120s")
+	live := func(command string) (string, int) {
+		return run(t, "", program, "deploy/shop", "-n", ns, "--kubectl", *kubectl, "--helper-image", *helper, "--patch", "", "--live", "--with", command)
+	}
+	if out, code := live(*kubectl + " set env deploy/shop NEW=1 -n " + ns); code != 1 || !strings.Contains(out, "Old pods stop answering") {
+		t.Errorf("%d: %s", code, out)
+	}
+	if got := kube(t, "", "get", "deploy/shop", "-n", ns, "-o", "yaml"); !strings.Contains(got, "name: NEW") || strings.Contains(got, "drop-test/at") {
+		t.Error("the command didn't make the change, or something else did")
+	}
+	if out, code := live("echo this is why; exit 3"); code != 2 || !strings.Contains(out, "this is why") {
+		t.Errorf("a command that fails: %d: %s", code, out)
+	}
+}

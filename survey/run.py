@@ -137,6 +137,8 @@ def measure(name, ask, *more):
     for k in ("data", "check"):
         if k in ask:
             words += ["--" + k, ask[k]]
+    if "update" in app:
+        words += ["--with", app["update"]]
     runs = []
     for n in range(args.times):
         quiet()
@@ -145,14 +147,14 @@ def measure(name, ask, *more):
         if r.returncode > 1:
             raise SystemExit(f"{r.stdout[-3000:]}\n{r.stderr[-3000:]}")
         x = json.load(open(file))["rounds"][0]
-        ways = {}
+        ways, took = {}, sorted(l["took"] for l in x["lost_requests"])
         for l in x["lost_requests"]:
-            way = str(l["status"]) if l.get("status") else l["kind"]
+            way = l["kind"] + (f" ({l['status']})" if l.get("status") else "")
             ways[way] = ways.get(way, 0) + 1
-        runs.append({"lost": x["lost"], "requests": x["requests"], "seconds": x["settled"] and round(x["settled"] - x["changed"], 1), "ways": ways,
+        runs.append({"lost": x["lost"], "requests": x["requests"], "seconds": x["settled"] and round(x["settled"] - x["changed"], 1), "ways": ways, "took": took,
                      "waited": len(x["waited"]), "sent_twice": x["sent_twice"], "reasons": [[y["id"], y["lost"], y["says"], y["evidence"] or []] for y in x["reasons"]],
                      "remarks": [y["says"] for y in x["remarks"]]})
-        print(f"  {name} {n + 1}: {x['lost']} of {x['requests']} lost {ways or ''}", *(f"\n      {y['lost']}  {y['says']}" for y in x["reasons"]), flush=True)
+        print(f"  {name} {n + 1}: {x['lost']} of {x['requests']} lost {ways or ''}" + (f", after {took[0]:.0f} to {took[-1]:.0f} s" if took else ""), *(f"\n      {y['lost']}  {y['says']}" for y in x["reasons"]), flush=True)
     return runs
 
 

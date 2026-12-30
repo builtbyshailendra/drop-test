@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -35,6 +36,7 @@ type Lab struct {
 	Load    agent.Load
 	Before  time.Duration // requests before the change
 	After   time.Duration // and after it
+	Command string        // makes the change instead, if there is one
 	Timeout time.Duration
 }
 
@@ -209,15 +211,26 @@ func (l *Lab) Run(ctx context.Context, t Target, what string, note func(string))
 	}
 	w.markOld()
 	changed := local(time.Now())
-	if err := l.change(ctx, t, what, w, 1); err != nil {
+	ended := make(chan error, 1) // the command, which may take longer than the change
+	if l.Command != "" {
+		go func() { ended <- shell(ctx, l.Command) }()
+	} else if err := l.change(ctx, t, what, w, 1); err != nil {
 		return nil, err
 	}
-	settled := func() bool { return w.settled(t.Replicas, what) && l.finished(ctx, t) }
+	settled := func() bool { return l.Command == "" && w.settled(t.Replicas, what) && l.finished(ctx, t) }
 	limit := time.Now().Add(l.Timeout)
 	step := 1
 	for {
 		if err := collect(time.After(200 * time.Millisecond)); err != nil {
 			return nil, err
+		}
+		select {
+		case err := <-ended:
+			if err != nil {
+				return nil, err
+			}
+			settled = func() bool { return w.settled(t.Replicas, what) && l.finished(ctx, t) }
+		default:
 		}
 		if what == "scale" && step == 1 && w.alive() <= t.Replicas/2 {
 			step = 2
@@ -335,6 +348,18 @@ func compareClocks(talk *json.Encoder, messages <-chan agent.Message) (offset, s
 		}
 	}
 	return offset, spread, nil
+}
+
+// shell runs a command like a person would type it.
+func shell(ctx context.Context, command string) error {
+	words := []string{"sh", "-c"}
+	if runtime.GOOS == "windows" {
+		words = []string{"cmd", "/C"}
+	}
+	if out, err := exec.CommandContext(ctx, words[0], words[1], command).CombinedOutput(); err != nil {
+		return fmt.Errorf("the command failed (%w): %s\n%s", err, command, out)
+	}
+	return nil
 }
 
 // change makes the change. A scale has two steps: down to half, and up again.

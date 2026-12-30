@@ -11,6 +11,7 @@ first       charts or files that have to be there before
 deployment, service, port    what to test
 ask         a short question. Without it: GET / with the host shop.example. Only 200 is a good answer
 long        a question whose answer takes 20 seconds, and None if the program can't be asked one
+update      a command that starts an update, if a controller undoes the usual restart
 fix         the values that end the losses, or None if there are none or no value does it
 patch       if no value does it: a patch for the deployment, only to show what would help
 before      the values that bring an older default back, to compare
@@ -29,11 +30,11 @@ def ingresses(name, **annotations):
     return many(one)
 
 
-def http_routes(gateway):
+def http_routes(gateway, **more):
     """The same for the Gateway API."""
     def one(name, host):
         return {"apiVersion": "gateway.networking.k8s.io/v1", "kind": "HTTPRoute", "metadata": {"name": name}, "spec": {
-            "parentRefs": [{"name": gateway}], "hostnames": [host], "rules": [{"backendRefs": [{"name": "shop", "port": 80}]}]}}
+            "parentRefs": [{"name": gateway}], "hostnames": [host], "rules": [{"backendRefs": [{"name": "shop", "port": 80}], **more}]}}
     return many(one)
 
 
@@ -93,7 +94,9 @@ service: {spec: {type: ClusterIP}}
         "before": ["the chart before 42.4.0", """
 ports: {web: {transport: {lifeCycle: {requestAcceptGraceTimeout: 0}}}}
 """],
-        "fix": None,
+        "fix": """
+ports: {web: {transport: {lifeCycle: {graceTimeOut: 50s}}}}
+""",
     },
     "nginx-ingress": {
         "title": "NGINX Ingress Controller", "group": "gateway", "site": "https://github.com/nginx/kubernetes-ingress", "note": "by F5",
@@ -128,6 +131,7 @@ spec:
 ---
 """ + http_routes("edge"),
         "deployment": "edge-nginx", "service": "edge-nginx", "port": "80",
+        "update": """kubectl -n nginx-gateway-fabric patch gateway edge --type merge -p '{"spec":{"infrastructure":{"annotations":{"example.com/updated":"'$(date +%s)'"}}}}'""",
         "fix": """
 nginx:
   container:
@@ -156,7 +160,11 @@ gateway:
   proxy: {type: ClusterIP}
 """,
         "also": ingresses("kong"), "deployment": "kong-gateway", "service": "kong-gateway-proxy", "port": "kong-proxy",
-        "fix": None,
+        "fix": """
+gateway:
+  lifecycle: {preStop: {exec: {command: [kong, quit, --wait=5, --timeout=60]}}}
+  terminationGracePeriodSeconds: 75
+""",
     },
     "apisix": {
         "title": "Apache APISIX", "group": "gateway", "site": "https://github.com/apache/apisix",
@@ -180,7 +188,9 @@ apisix:
         #END
 """,
         "deployment": "apisix", "service": "apisix-gateway", "port": "apisix-gateway",
-        "fix": None,
+        "fix": """
+terminationGracePeriodSeconds: 90
+""",
     },
     "contour": {
         "title": "Contour", "group": "gateway", "site": "https://github.com/projectcontour/contour", "note": "with Envoy as a Deployment",
@@ -223,7 +233,7 @@ spec:
   infrastructure: {parametersRef: {group: gateway.envoyproxy.io, kind: EnvoyProxy, name: edge}}
   listeners: [{name: http, port: 80, protocol: HTTP}]
 ---
-""" + http_routes("edge"),
+""" + http_routes("edge", timeouts={"request": "0s"}),  # without this, Envoy ends every answer after 15 seconds, also when nothing is updated
         "deployment": "edge", "service": "edge", "port": "80",
         "fix": None,
     },
@@ -247,7 +257,10 @@ spec:
 ---
 """ + virtual_services("edge"),
         "deployment": "istio", "service": "istio", "port": "http2",
-        "fix": None,
+        "fix": """
+env: {EXIT_ON_ZERO_ACTIVE_CONNECTIONS: "true"}
+terminationGracePeriodSeconds: 60
+""",
     },
     # ---- login ----
     "oauth2-proxy": {
@@ -375,7 +388,7 @@ config:
 """,
         "deployment": "agentgateway", "service": "agentgateway", "port": "http",
         "fix": """
-config: {config: {connectionMinTerminationDeadline: 5s}}
+config: {config: {connectionMinTerminationDeadline: 5s, connectionTerminationDeadline: 28s}}
 """,
     },
     # ---- others that everybody knows ----

@@ -42,6 +42,8 @@ and explains every one of them. Then it tries the fix.
   drop-test deploy/shop --path /cart        ask for a page that does real work
   drop-test deploy/shop --do scale          scale down and up instead of a rollout (or: evict)
   drop-test deploy/shop --live              restart the real deployment, for test clusters
+  drop-test deploy/shop --live --with "helm upgrade shop ./chart"
+                                            make a real update with your own command
   drop-test clean                           remove what an interrupted run left behind
 
 It ends with 0 if nothing was lost, with 1 if something was, and with 2 if it couldn't find out.
@@ -50,7 +52,7 @@ It ends with 0 if nothing was lost, with 1 if something was, and with 2 if it co
 
 type options struct {
 	kubectl, cluster, namespace, service, port, path, method, do string
-	data, contain, check                                         string
+	data, contain, check, with                                   string
 	helper, html, json, markdown, patch                          string
 	rate, keep, replicas, allow, expect                          int
 	timeout, wait                                                time.Duration
@@ -100,6 +102,7 @@ func main() {
 	f.IntVar(&o.expect, "expect", 0, "the only `status` that is a good answer, like 200. Without it: everything below 500")
 	f.Var(o.headers, "header", "a `header` for every request, like \"Name: value\". Can be given more than once")
 	f.StringVar(&o.do, "do", "rollout", "what to do to the pods: rollout, scale or evict")
+	f.StringVar(&o.with, "with", "", "the `command` that makes the update, like \"helm upgrade shop ./chart\". Without it, the pods are restarted. Needs --live")
 	f.IntVar(&o.rate, "rate", 100, "requests a second")
 	f.IntVar(&o.keep, "keep", 10, "connections that stay open. Half of the requests use them")
 	f.DurationVar(&o.timeout, "timeout", 5*time.Second, "how long a user waits for an answer")
@@ -134,6 +137,10 @@ func main() {
 		if o.data != "" {
 			o.method = "POST"
 		}
+	}
+	if o.with != "" && (!o.live || o.do != "rollout") {
+		fmt.Fprintln(os.Stderr, "drop-test: --with changes the real deployment, so it needs --live, and it can't be used together with --do")
+		os.Exit(2)
 	}
 	names = append(names, f.Args()...)
 	if len(names) != 1 {
@@ -227,7 +234,7 @@ func run(ctx context.Context, name string, o options) (code int, err error) {
 		return 2, err
 	}
 	address := fmt.Sprintf("%s:%d", trial.Text(live, "spec", "clusterIP"), port)
-	lab := &trial.Lab{Kube: c, ID: id, Helper: h, Before: 3 * time.Second, After: 3 * time.Second, Timeout: o.wait,
+	lab := &trial.Lab{Kube: c, ID: id, Helper: h, Command: o.with, Before: 3 * time.Second, After: 3 * time.Second, Timeout: o.wait,
 		Load: agent.Load{Host: name, Method: o.method, Path: o.path, Headers: o.headers, Data: o.data, Expect: o.expect, Contain: o.contain, Check: o.check, Rate: o.rate, Keep: o.keep, Timeout: int(o.timeout.Milliseconds())}}
 	t := trial.Target{Deployment: trial.Text(deployment, "metadata", "name"), Service: trial.Text(service, "metadata", "name"),
 		Labels: trial.Labels(trial.At(deployment, "spec", "selector", "matchLabels").(map[string]any)), Address: address, Port: target, Replicas: replicas}
