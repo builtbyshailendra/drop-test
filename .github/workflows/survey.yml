@@ -1,0 +1,81 @@
+name: survey
+# Installs well-known programs from their official Helm charts, updates each of them while requests come in, and counts
+# what gets lost. Every program gets its own new cluster. The list is in survey/apps.py.
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: Only programs whose name fits this pattern. Empty means all
+        default: ""
+      times:
+        description: Updates for each setting
+        default: "5"
+      save:
+        description: Save the results in the repository
+        type: boolean
+        default: false
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  list:
+    runs-on: ubuntu-24.04
+    outputs:
+      apps: ${{ steps.list.outputs.apps }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: list
+        env: { ONLY: "${{ inputs.only }}" }
+        run: echo "apps=$(python3 survey/run.py --list "$ONLY")" >> "$GITHUB_OUTPUT"
+
+  update:
+    name: ${{ matrix.app }}
+    needs: list
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJSON(needs.list.outputs.apps) }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with: { go-version-file: go.mod, check-latest: true }
+      - name: Make a cluster
+        run: |
+          kind create cluster --wait 2m && kubectl version && helm version
+          docker build -q -t shop:test -f shop/Dockerfile .
+          docker pull -q busybox:1.37
+          kind load docker-image shop:test busybox:1.37
+          CGO_ENABLED=0 go build -o drop-test .
+      - name: Install it, and update it while requests come in
+        env: { APP: "${{ matrix.app }}", TIMES: "${{ inputs.times }}" }
+        run: mkdir raw && python3 survey/run.py "$APP" --times "$TIMES" --raw raw --out "result-$APP.json"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: ${{ matrix.app }}
+          path: |
+            result-*.json
+            raw/*.json
+
+  save:
+    needs: update
+    if: always() && inputs.save
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
+        with: { path: all }
+      - run: |
+          python3 survey/save.py all
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add survey docs
+          git commit -m "Save what the survey found"
+          git pull --rebase
+          git push
