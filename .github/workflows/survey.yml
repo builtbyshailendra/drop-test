@@ -78,7 +78,7 @@ jobs:
           python3 survey/save.py all
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add survey docs
+          git add survey/results.json
           git commit -m "Save what the survey found"
           git pull --rebase
           git push
