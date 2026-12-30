@@ -233,8 +233,8 @@ terminationGracePeriodSeconds: 90
     },
     "contour": {
         "title": "Contour", "group": "gateway", "site": "https://github.com/projectcontour/contour", "note": "with Envoy as a Deployment",
-        "about": "A second container waits until no request is left. There's nothing to do.",
-        "chart": ["contour", "https://projectcontour.github.io/helm-charts"], "version": None,
+        "about": "A second container waits until no connection is left. But if none is open at its first look, it doesn't wait at all, so now and then an update loses some requests.",
+        "chart": ["contour", "https://projectcontour.github.io/helm-charts"], "version": None, "times": 20,
         "values": """
 envoy:
   kind: deployment
@@ -243,7 +243,14 @@ envoy:
 """,
         # without this, Contour ends every answer after 15 seconds, also when nothing is updated
         "also": ingresses("contour", **{"projectcontour.io/response-timeout": "infinity"}), "deployment": "contour-envoy", "service": "contour-envoy", "port": "http",
-        "fix": None,
+        "fix": """
+envoy:
+  shutdownManager:
+    lifecycleHooks:
+      preStop:
+        exec:
+          command: [contour, envoy, shutdown, --check-delay=5s]
+""",
     },
     "envoy-gateway": {
         "title": "Envoy Gateway", "group": "gateway", "site": "https://github.com/envoyproxy/gateway",

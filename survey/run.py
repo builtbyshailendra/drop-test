@@ -143,7 +143,7 @@ def measure(name, ask, *more):
     if "update" in app:
         words += ["--with", app["update"]]
     runs, films = [], []
-    for n in range(args.times):
+    for n in range(max(args.times, app.get("times", 0))):
         quiet()
         file = os.path.join(args.raw, f"{args.app}-{name}-{n}.json".replace(" ", "-"))
         r = subprocess.run([*words, "--json", file], text=True, capture_output=True)

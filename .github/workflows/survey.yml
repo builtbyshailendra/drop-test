@@ -9,7 +9,7 @@ on:
         default: ""
       times:
         description: Updates for each setting
-        default: "5"
+        default: "10"
       save:
         description: Save the results in the repository
         type: boolean
@@ -37,6 +37,7 @@ jobs:
     timeout-minutes: 180
     strategy:
       fail-fast: false
+      max-parallel: 15 # leaves some machines for the other checks
       matrix:
         app: ${{ fromJSON(needs.list.outputs.apps) }}
     steps:

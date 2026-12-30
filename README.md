@@ -102,7 +102,7 @@ What surprised me:
 
 ## How sure is it?
 
-**The count** is measured. Requests go out at a steady pace, half of them over new connections and half over open ones. "0 lost" comes with a limit: after 2,000 good requests, the true share is very likely below 0.15%.
+**The count** is measured. Requests go out at a steady pace, half of them over new connections and half over open ones. The update comes when as many of them are open as usual, so if an answer takes 20 seconds, it waits for 20 seconds. "0 lost" comes with a limit: after 2,000 good requests, the true share is very likely below 0.15%.
 
 **The reasons** come from two things that are watched for each pod, 50 times a second: is it in the service, and does it answer? I checked the reasons against the kernel, which writes down where it sends each new connection. In ten rollouts, Drop Test blamed the right side, old pods or new pods, for 808 of 898 lost requests. The other 90 fell into moments when an old pod and a new one were both deaf. Then nobody can tell from outside which of them got a request, so they share the blame equally. That keeps the totals roughly right: 53 of those mistakes went one way and 37 the other.
 

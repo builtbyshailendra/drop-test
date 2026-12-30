@@ -209,6 +209,13 @@ func (l *Lab) Run(ctx context.Context, t Target, what string, note func(string))
 	if err := collect(time.After(l.Before)); err != nil {
 		return nil, err
 	}
+	// As many requests as usual have to be open when the change comes. If an answer takes 20 seconds, that takes 20 seconds,
+	// and it has happened when the requests from the first second have all ended, whatever came out of them.
+	for end := time.Now().Add(time.Duration(load.Timeout)*time.Millisecond + time.Second); !steady(line.Requests, load.Rate) && time.Now().Before(end); {
+		if err := collect(time.After(100 * time.Millisecond)); err != nil {
+			return nil, err
+		}
+	}
 	w.markOld()
 	changed := local(time.Now())
 	ended := make(chan error, 1) // the command, which may take longer than the change
@@ -267,6 +274,17 @@ func (l *Lab) Run(ctx context.Context, t Target, what string, note func(string))
 	w.write(line, began, knocks)
 	line.Events = l.warnings(ctx, line.Pods)
 	return line, nil
+}
+
+// steady says if the requests from the first second have ended. From then on, about as many end as begin.
+func steady(requests []Request, rate int) bool {
+	ended := 0
+	for _, r := range requests {
+		if r.At < 1 {
+			ended++
+		}
+	}
+	return ended >= max(1, rate*9/10) // the two clocks aren't quite the same, so a few may seem to be from the next second
 }
 
 // write puts everything that was seen into the timeline.

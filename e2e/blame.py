@@ -9,7 +9,7 @@ usage: blame.py [--kernel "docker exec kind-control-plane"] [--times 4] COMMAND.
 COMMAND runs drop-test and has "--json FILE" in it. --kernel says how to get to the machine, if it's not this one.
 
 Some requests get lost while an old pod and a new one are both deaf. Nobody can tell from outside which of them got
-such a request, so some blame is wrong. A single run has few lost requests, and with bad luck many of that kind.
+such a request, so some blame is wrong. How much depends on luck: 4 to 16 of 100 in the first eight checks.
 """
 import bisect, collections, json, re, signal, subprocess, sys, tempfile, time
 
@@ -61,4 +61,4 @@ for r in rounds:
             mistakes[l["kind"], l["reason"]] += 1
 print(json.dumps({"right reason": right, "wrong reason": wrong, "right pod too": same_pod, "not found": unsure,
                   "mistakes": {" ".join(k): v for k, v in mistakes.items()}}))
-sys.exit(right + wrong < 50 or wrong > 0.15 * (right + wrong))
+sys.exit(right + wrong < 50 or wrong > 0.25 * (right + wrong))

@@ -108,3 +108,18 @@ func TestTurn(t *testing.T) {
 		t.Error(s)
 	}
 }
+
+func TestSteady(t *testing.T) {
+	var ended []Request
+	for i := range 40 { // 5 a second, and each takes 4 seconds
+		if at := float64(i) / 5; at+4 < 4.7 {
+			ended = append(ended, Request{At: at, Took: 4})
+		}
+	}
+	if len(ended) != 4 || !steady(ended, 5) {
+		t.Error("after 4.7 seconds, nearly all from the first second have ended:", len(ended))
+	}
+	if steady(ended[:2], 5) || steady(nil, 1) {
+		t.Error("some are still on their way")
+	}
+}

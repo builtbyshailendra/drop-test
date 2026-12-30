@@ -244,3 +244,30 @@ func TestYourOwnCommand(t *testing.T) {
 		t.Errorf("a command that fails: %d: %s", code, out)
 	}
 }
+
+// If an answer takes 6 seconds, the update has to wait for 6 seconds too. Before that, too few requests are open.
+func TestLongAnswers(t *testing.T) {
+	ns := fmt.Sprintf("dt-%d", time.Now().UnixMilli()%1e8)
+	kube(t, "", "create", "namespace", ns)
+	defer kube(t, "", "delete", "namespace", ns, "--wait=false")
+	h := habits{replicas: 2, env: map[string]string{"START": "1", "ON_SIGTERM": "finish"}, probe: "/", wait: 5}
+	kube(t, h.yaml(), "apply", "-n", ns, "-f", "-")
+	kube(t, "", "rollout", "status", "deploy/shop", "-n", ns, "--timeout=120s")
+	file := filepath.Join(t.TempDir(), "result.json")
+	out, code := run(t, "", program, "deploy/shop", "-n", ns, "--kubectl", *kubectl, "--helper-image", *helper, "--patch", "", "--json", file,
+		"--path", "/slow?seconds=6", "--expect", "200", "--contain", "theend", "--check", "/", "--rate", "5", "--timeout", "20s")
+	var r struct {
+		Rounds []struct {
+			Lost    int
+			Changed float64
+			Waited  []any
+		}
+	}
+	b, err := os.ReadFile(file)
+	if err != nil || json.Unmarshal(b, &r) != nil || len(r.Rounds) == 0 {
+		t.Fatalf("no result: %s", out)
+	}
+	if x := r.Rounds[0]; code != 0 || x.Lost > 0 || x.Changed < 6 || x.Changed > 12 || len(x.Waited) > 0 {
+		t.Errorf("it ended with %d, lost %d, updated after %.1f s, and %d had to wait: %s", code, x.Lost, x.Changed, len(x.Waited), out)
+	}
+}
