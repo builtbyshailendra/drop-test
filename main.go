@@ -10,7 +10,9 @@ import (
 	"math/rand/v2"
 	"os"
 	"os/signal"
+	"regexp"
 	"runtime"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"syscall"
@@ -24,8 +26,14 @@ import (
 	"github.com/builtbyshailendra/drop-test/internal/why"
 )
 
-// version is set when a release is built.
+// version is set when a release is built. After a "go install", it comes from the module.
 var version = "dev"
+
+func init() {
+	if b, ok := debug.ReadBuildInfo(); ok && version == "dev" && regexp.MustCompile(`^v\d+\.\d+\.\d+$`).MatchString(b.Main.Version) {
+		version = b.Main.Version
+	}
+}
 
 const usage = `Drop Test deploys a copy of your service while requests come in, counts the requests that get lost,
 and explains every one of them. Then it tries the fix.
