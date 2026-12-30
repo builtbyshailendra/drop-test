@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/builtbyshailendra/drop-test/internal/agent"
 	"github.com/builtbyshailendra/drop-test/internal/kube"
 	"github.com/builtbyshailendra/drop-test/internal/trial"
 	"github.com/builtbyshailendra/drop-test/internal/why"
@@ -28,8 +29,21 @@ func deployment(t *testing.T, container string) kube.Object {
 	return o
 }
 
+func get(path string) agent.Load { return agent.Load{Method: "GET", Path: path} }
+
+// A probe has to ask for the same thing as the users. If it can't, no patch may pretend that it does.
+func TestAProbeAsksLikeTheUsers(t *testing.T) {
+	x := For(found(why.TooEarly), deployment(t, ""), "http", agent.Load{Method: "GET", Path: "/", Headers: map[string]string{"Host": "shop.example", "A": "b"}}, 34)
+	if got := YAML(x.Patch); !strings.Contains(got, "httpHeaders") || strings.Index(got, "shop.example") < strings.Index(got, "name: A") {
+		t.Error(got)
+	}
+	if x := For(found(why.TooEarly), deployment(t, ""), "http", agent.Load{Method: "POST", Path: "/buy"}, 34); len(x.Patch) != 0 || !strings.Contains(x.InCode[0], "POST /buy") {
+		t.Errorf("%+v", x)
+	}
+}
+
 func TestTheRightContainerIsChanged(t *testing.T) {
-	x := For(found(why.TooEarly), deployment(t, ""), "http", "/cart", 34)
+	x := For(found(why.TooEarly), deployment(t, ""), "http", get("/cart"), 34)
 	want := `spec:
   template:
     spec:
@@ -60,30 +74,30 @@ func TestWaitBeforeTheStop(t *testing.T) {
 		{"", 27, `- sleep`},
 		{`,"lifecycle":{"preStop":{"exec":{"command":["sleep","2"]}}}`, 34, "exec: null"}, // the short wait has to go
 	} {
-		x := For(f, deployment(t, c.container), "http", "/", c.version)
+		x := For(f, deployment(t, c.container), "http", get("/"), c.version)
 		if got := YAML(x.Patch); !strings.Contains(got, c.want) || strings.Contains(got, "Grace") {
 			t.Errorf("no %q in\n%s", c.want, got)
 		}
 	}
-	if x := For(f, deployment(t, `,"lifecycle":{"preStop":{"httpGet":{"path":"/bye"}}}`), "http", "/", 34); len(x.Patch) != 0 || len(x.InCode) != 1 {
+	if x := For(f, deployment(t, `,"lifecycle":{"preStop":{"httpGet":{"path":"/bye"}}}`), "http", get("/"), 34); len(x.Patch) != 0 || len(x.InCode) != 1 {
 		t.Error("somebody's own hook must not be replaced:", YAML(x.Patch))
 	}
 	f.Longest = 20
-	if got := YAML(For(f, deployment(t, ""), "http", "/", 34).Patch); !strings.Contains(got, "terminationGracePeriodSeconds: 47") {
+	if got := YAML(For(f, deployment(t, ""), "http", get("/"), 34).Patch); !strings.Contains(got, "terminationGracePeriodSeconds: 47") {
 		t.Errorf("the wait uses up the time to finish, so there has to be more of it:\n%s", got)
 	}
 }
 
 func TestAnOtherProbeIsReplaced(t *testing.T) {
-	x := For(found(why.TooEarly), deployment(t, `,"readinessProbe":{"tcpSocket":{"port":8080}}`), "http", "/", 34)
+	x := For(found(why.TooEarly), deployment(t, `,"readinessProbe":{"tcpSocket":{"port":8080}}`), "http", get("/"), 34)
 	if got := YAML(x.Patch); !strings.Contains(got, "tcpSocket: null") {
 		t.Errorf("two kinds of probes at once aren't allowed:\n%s", got)
 	}
 }
 
 func TestMerge(t *testing.T) {
-	a := For(found(why.TooEarly), deployment(t, ""), "http", "/", 34).Patch
-	b := For(found(why.TooSoon, why.Nobody), deployment(t, ""), "http", "/", 34).Patch
+	a := For(found(why.TooEarly), deployment(t, ""), "http", get("/"), 34).Patch
+	b := For(found(why.TooSoon, why.Nobody), deployment(t, ""), "http", get("/"), 34).Patch
 	got := YAML(Merge(a, b))
 	for _, want := range []string{"readinessProbe:", "preStop:", "maxUnavailable: 0"} {
 		if strings.Count(got, want) != 1 {
@@ -104,7 +118,7 @@ func TestYAMLIsReadable(t *testing.T) {
 
 func TestMemory(t *testing.T) { // patches must not share parts with the deployment
 	d := deployment(t, `,"livenessProbe":{"httpGet":{"path":"/alive","port":"http"},"initialDelaySeconds":3}`)
-	For(found(why.Stuck), d, "http", "/", 34)
+	For(found(why.Stuck), d, "http", get("/"), 34)
 	if trial.Number(trial.Program(d, "http"), 0, "livenessProbe", "initialDelaySeconds") != 3 {
 		t.Error("working out a fix changed the deployment")
 	}

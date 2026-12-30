@@ -30,7 +30,7 @@ const (
 	Cut         = "cut"          // the connection ended before the whole answer arrived
 	CutIdle     = "cut-idle"     // the same, on a connection that had been used before and gave no byte of an answer
 	TooSlow     = "too-slow"     // connected, but no whole answer in time
-	ServerError = "server-error" // a 5xx answer
+	ServerError = "server-error" // a 5xx answer, or another one than the one that was asked for
 )
 
 // Load says what to send.
@@ -40,9 +40,11 @@ type Load struct {
 	Method  string            `json:"method"`
 	Path    string            `json:"path"`
 	Headers map[string]string `json:"headers,omitempty"`
-	Rate    int               `json:"rate"`    // requests a second
-	Keep    int               `json:"keep"`    // connections that are kept open and used again, for half of the requests
-	Timeout int               `json:"timeout"` // milliseconds
+	Data    string            `json:"data,omitempty"`   // the body of every request
+	Expect  int               `json:"expect,omitempty"` // the only status that is a good answer. 0 means everything below 500
+	Rate    int               `json:"rate"`             // requests a second
+	Keep    int               `json:"keep"`             // connections that are kept open and used again, for half of the requests
+	Timeout int               `json:"timeout"`          // milliseconds
 }
 
 // Command is a message to the agent.
@@ -74,7 +76,7 @@ type Request struct {
 	Twice  bool   `json:"twice,omitempty"`  // that connection closed without an answer, so it was sent again over a new one
 }
 
-// Knock says that a pod began or stopped answering. Serves is about whole answers below 500, Listens about connections.
+// Knock says that a pod began or stopped answering. Serves is about whole, good answers, Listens about connections.
 // Refuses means that the pod is there, but no program listens in it.
 type Knock struct {
 	Pod     string `json:"pod"`
@@ -99,6 +101,31 @@ type agent struct {
 }
 
 func now() int64 { return time.Now().UnixMicro() }
+
+func (l Load) good(status int) bool {
+	if l.Expect != 0 {
+		return status == l.Expect
+	}
+	return status < 500
+}
+
+// ask writes a request to a connection.
+func (l Load) ask(to io.Writer, connection string) error {
+	host := l.Host
+	var b strings.Builder
+	for k, v := range l.Headers {
+		if strings.EqualFold(k, "Host") {
+			host = v
+		} else {
+			fmt.Fprintf(&b, "%s: %s\r\n", k, v)
+		}
+	}
+	if l.Data != "" {
+		fmt.Fprintf(&b, "Content-Length: %d\r\n", len(l.Data))
+	}
+	_, err := fmt.Fprintf(to, "%s %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: drop-test\r\nConnection: %s\r\n%s\r\n%s", l.Method, l.Path, host, connection, b.String(), l.Data)
+	return err
+}
 
 func (a *agent) say(m Message) {
 	b, _ := json.Marshal(m)
@@ -217,13 +244,7 @@ func (a *agent) try(keep bool, deadline time.Time) Request {
 	if keep {
 		how = "keep-alive"
 	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "%s %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: drop-test\r\nConnection: %s\r\n", l.Method, l.Path, l.Host, how)
-	for k, v := range l.Headers {
-		fmt.Fprintf(&b, "%s: %s\r\n", k, v)
-	}
-	b.WriteString("\r\n")
-	if _, err := io.WriteString(c, b.String()); err != nil {
+	if err := l.ask(c, how); err != nil {
 		c.Close()
 		return done(answerProblem(err, r.Reused, true))
 	}
@@ -254,7 +275,7 @@ func (a *agent) try(keep bool, deadline time.Time) Request {
 	if !kept {
 		c.Close()
 	}
-	if res.StatusCode >= 500 {
+	if !l.good(res.StatusCode) {
 		return done(ServerError)
 	}
 	return done(OK)
@@ -379,11 +400,11 @@ func (a *agent) connect(addr string) (net.Conn, error) {
 func ask(c net.Conn, l Load) bool {
 	defer c.Close()
 	c.SetDeadline(time.Now().Add(time.Duration(l.Timeout) * time.Millisecond))
-	fmt.Fprintf(c, "%s %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: drop-test\r\nConnection: close\r\n\r\n", l.Method, l.Path, l.Host)
+	l.ask(c, "close")
 	res, err := http.ReadResponse(bufio.NewReader(c), &http.Request{Method: l.Method})
 	if err != nil {
 		return false
 	}
 	_, err = io.Copy(io.Discard, res.Body)
-	return err == nil && res.StatusCode < 500
+	return err == nil && l.good(res.StatusCode)
 }

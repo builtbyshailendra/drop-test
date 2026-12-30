@@ -22,7 +22,7 @@ type Pod struct {
 	Old   bool   // it was there before the change
 	Sent  []Span // Kubernetes sends traffic here, as far as the list of endpoints says
 	Hears []Span // it accepts connections
-	Works []Span // it gives whole answers below 500
+	Works []Span // it gives whole, good answers
 	Empty []Span // it's there, but no program listens in it
 	Gone  float64
 	// Told is when it was told to go. Never if it wasn't.

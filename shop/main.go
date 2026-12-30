@@ -30,6 +30,8 @@ func main() {
 	errors := seconds("ERRORS", 0)   // share of pages that always fail
 	atOnce := seconds("AT_ONCE", 0)  // pages that can be made at the same time. 0 means no limit
 	atEnd := os.Getenv("ON_SIGTERM") // "finish" (the default), "die" or "ignore"
+	// What pages answer while they don't work yet. A gateway that doesn't know its routes says 404.
+	notYet := int(seconds("NOT_YET", 500).Seconds())
 
 	var ready atomic.Bool
 	time.Sleep(start)
@@ -41,7 +43,11 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /alive", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, "yes") }) // always
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
-		if !ready.Load() || rand.Float64() < errors.Seconds() {
+		if !ready.Load() {
+			http.Error(w, "not yet", notYet)
+			return
+		}
+		if rand.Float64() < errors.Seconds() {
 			http.Error(w, "something went wrong", http.StatusInternalServerError)
 			return
 		}
@@ -55,6 +61,13 @@ func main() {
 			time.Sleep(d)
 		}
 		fmt.Fprintln(w, "a page from", os.Getenv("HOSTNAME"))
+	})
+	// The same shop, as an AI model that always says the same. Gateways for AI models ask for this.
+	mux.HandleFunc("POST /v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(work)
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"id":"shop","object":"chat.completion","created":1767052800,"model":"shop","choices":[{"index":0,"finish_reason":"stop",`+
+			`"message":{"role":"assistant","content":"Hello"}}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`)
 	})
 	server := &http.Server{Addr: ":8080", Handler: mux}
 

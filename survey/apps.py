@@ -1,0 +1,402 @@
+"""The programs that get tested. Every request to a company passes through at least one of them.
+
+Each one is installed from its official Helm chart, with two pods. The rest stays as the chart has it, unless it's needed
+to run the program here. Everything that differs from the chart's own defaults is written down in this file.
+
+chart       the name, and the place it comes from
+version     the newest one on the day of the test
+values      what differs from the defaults
+also        other objects that it needs, such as routes
+first       charts or files that have to be there before
+deployment, service, port    what to test
+ask         how to ask. Without it: GET / with the host shop.example, and only 200 is a good answer
+fix         the values that end the losses, or None if there are none or no value does it
+patch       if no value does it: a patch for the deployment, only to show what would help
+before      the values that bring an older default back, to compare
+"""
+import json
+
+HOST = "shop.example"
+OTHERS = 200  # other routes, because a gateway with a single route has nothing to load when it starts
+
+
+def ingresses(name):
+    """A route to the shop, and 200 to others, as Ingress objects."""
+    def one(name_, host):
+        return {"apiVersion": "networking.k8s.io/v1", "kind": "Ingress", "metadata": {"name": name_}, "spec": {"ingressClassName": name, "rules": [
+            {"host": host, "http": {"paths": [{"path": "/", "pathType": "Prefix", "backend": {"service": {"name": "shop", "port": {"number": 80}}}}]}}]}}
+    return many(one)
+
+
+def http_routes(gateway):
+    """The same for the Gateway API."""
+    def one(name, host):
+        return {"apiVersion": "gateway.networking.k8s.io/v1", "kind": "HTTPRoute", "metadata": {"name": name}, "spec": {
+            "parentRefs": [{"name": gateway}], "hostnames": [host], "rules": [{"backendRefs": [{"name": "shop", "port": 80}]}]}}
+    return many(one)
+
+
+def virtual_services(gateway):
+    """The same for Istio."""
+    def one(name, host):
+        return {"apiVersion": "networking.istio.io/v1", "kind": "VirtualService", "metadata": {"name": name}, "spec": {
+            "hosts": [host], "gateways": [gateway], "http": [{"route": [{"destination": {"host": "shop", "port": {"number": 80}}}]}]}}
+    return many(one)
+
+
+def many(one):
+    items = [one("shop", HOST)] + [one(f"other-{i}", f"other-{i}.example") for i in range(OTHERS)]
+    return json.dumps({"apiVersion": "v1", "kind": "List", "items": items})
+
+
+CHAT = {"path": "/v1/chat/completions", "data": json.dumps({"model": "shop", "messages": [{"role": "user", "content": "Hello"}]}),
+        "headers": {"Content-Type": "application/json", "Authorization": "Bearer sk-test"}}
+
+GATEWAY_API = "https://github.com/kubernetes-sigs/gateway-api/releases/download/{}/standard-install.yaml"
+
+APPS = {
+    # ---- gateways ----
+    "ingress-nginx": {
+        "title": "ingress-nginx", "group": "gateway", "site": "https://github.com/kubernetes/ingress-nginx", "note": "Retired in March 2026",
+        "chart": ["ingress-nginx", "https://kubernetes.github.io/ingress-nginx"], "version": "4.15.1",
+        "values": """
+controller:
+  replicaCount: 2
+  service: {type: ClusterIP}
+  admissionWebhooks: {enabled: false}
+""",
+        "also": ingresses("nginx"), "deployment": "ingress-nginx-controller", "service": "ingress-nginx-controller", "port": "http",
+        "fix": """
+controller:
+  extraArgs: {shutdown-grace-period: 5}
+""",
+    },
+    "traefik": {
+        "title": "Traefik", "group": "gateway", "site": "https://github.com/traefik/traefik",
+        "chart": ["traefik", "https://traefik.github.io/charts"], "version": None,
+        "values": """
+deployment: {replicas: 2}
+service: {spec: {type: ClusterIP}}
+""",
+        "also": ingresses("traefik"), "deployment": "traefik", "service": "traefik", "port": "web",
+        "before": ["the chart before 42.4.0", """
+ports: {web: {transport: {lifeCycle: {requestAcceptGraceTimeout: 0}}}}
+"""],
+        "fix": None,
+    },
+    "nginx-ingress": {
+        "title": "NGINX Ingress Controller", "group": "gateway", "site": "https://github.com/nginx/kubernetes-ingress", "note": "by F5",
+        "chart": ["oci://ghcr.io/nginx/charts/nginx-ingress", None], "version": None,
+        "values": """
+controller:
+  replicaCount: 2
+  service: {type: ClusterIP}
+""",
+        "also": ingresses("nginx"), "deployment": "nginx-ingress-controller", "service": "nginx-ingress-controller", "port": "http",
+        "fix": """
+controller:
+  lifecycle: {preStop: {sleep: {seconds: 5}}}
+""",
+    },
+    "nginx-gateway-fabric": {
+        "title": "NGINX Gateway Fabric", "group": "gateway", "site": "https://github.com/nginx/nginx-gateway-fabric", "note": "by F5",
+        "first": [GATEWAY_API.format("v1.6.3")],
+        "chart": ["oci://ghcr.io/nginx/charts/nginx-gateway-fabric", None], "version": None,
+        "values": """
+nginx:
+  replicas: 2
+  service: {type: ClusterIP}
+""",
+        "also": """
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata: {name: edge}
+spec:
+  gatewayClassName: nginx
+  listeners: [{name: http, port: 80, protocol: HTTP}]
+---
+""" + http_routes("edge"),
+        "deployment": "edge-nginx", "service": "edge-nginx", "port": "80",
+        "fix": """
+nginx:
+  container:
+    lifecycle: {preStop: {sleep: {seconds: 5}}}
+""",
+    },
+    "haproxy": {
+        "title": "HAProxy Ingress Controller", "group": "gateway", "site": "https://github.com/haproxytech/kubernetes-ingress", "note": "by HAProxy Technologies",
+        "chart": ["kubernetes-ingress", "https://haproxytech.github.io/helm-charts"], "version": None,
+        "values": """
+controller:
+  service: {type: ClusterIP}
+""",
+        "also": ingresses("haproxy"), "deployment": "haproxy-kubernetes-ingress", "service": "haproxy-kubernetes-ingress", "port": "http",
+        "fix": """
+controller:
+  lifecycle: {preStop: {sleep: {seconds: 5}}}
+""",
+    },
+    "kong": {
+        "title": "Kong", "group": "gateway", "site": "https://github.com/Kong/kong",
+        "chart": ["ingress", "https://charts.konghq.com"], "version": None,
+        "values": """
+gateway:
+  replicaCount: 2
+  proxy: {type: ClusterIP}
+""",
+        "also": ingresses("kong"), "deployment": "kong-gateway", "service": "kong-gateway-proxy", "port": "kong-proxy",
+        "fix": None,
+    },
+    "apisix": {
+        "title": "Apache APISIX", "group": "gateway", "site": "https://github.com/apache/apisix",
+        "chart": ["apisix", "https://apache.github.io/apisix-helm-chart"], "version": None,
+        "values": """
+replicaCount: 2
+service: {type: ClusterIP}
+etcd: {enabled: false}
+apisix:
+  admin: {enabled: false}
+  deployment:
+    mode: standalone
+    standalone:
+      config: |
+        routes:
+          - uri: /*
+            host: shop.example
+            upstream:
+              type: roundrobin
+              nodes: {"shop.apisix.svc.cluster.local:80": 1}
+        #END
+""",
+        "deployment": "apisix", "service": "apisix-gateway", "port": "apisix-gateway",
+        "fix": None,
+    },
+    "contour": {
+        "title": "Contour", "group": "gateway", "site": "https://github.com/projectcontour/contour", "note": "with Envoy as a Deployment",
+        "chart": ["contour", "https://projectcontour.github.io/helm-charts"], "version": None,
+        "values": """
+envoy:
+  kind: deployment
+  replicaCount: 2
+  service: {type: ClusterIP}
+""",
+        "also": ingresses("contour"), "deployment": "contour-envoy", "service": "contour-envoy", "port": "http",
+        "fix": None,
+    },
+    "envoy-gateway": {
+        "title": "Envoy Gateway", "group": "gateway", "site": "https://github.com/envoyproxy/gateway",
+        "chart": ["oci://docker.io/envoyproxy/gateway-helm", None], "version": None,
+        "values": "",
+        "also": """
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata: {name: edge}
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyDeployment: {name: edge, replicas: 2}
+      envoyService: {name: edge, type: ClusterIP}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata: {name: envoy}
+spec: {controllerName: gateway.envoyproxy.io/gatewayclass-controller}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata: {name: edge}
+spec:
+  gatewayClassName: envoy
+  infrastructure: {parametersRef: {group: gateway.envoyproxy.io, kind: EnvoyProxy, name: edge}}
+  listeners: [{name: http, port: 80, protocol: HTTP}]
+---
+""" + http_routes("edge"),
+        "deployment": "edge", "service": "edge", "port": "80",
+        "fix": None,
+    },
+    "istio": {
+        "title": "Istio gateway", "group": "gateway", "site": "https://github.com/istio/istio",
+        "first": [["istio-base", "base", "https://istio-release.storage.googleapis.com/charts", "istio-system"],
+                  ["istiod", "istiod", "https://istio-release.storage.googleapis.com/charts", "istio-system"]],
+        "chart": ["gateway", "https://istio-release.storage.googleapis.com/charts"], "version": None,
+        "values": """
+replicaCount: 2
+autoscaling: {enabled: false}
+service: {type: ClusterIP}
+""",
+        "also": """
+apiVersion: networking.istio.io/v1
+kind: Gateway
+metadata: {name: edge}
+spec:
+  selector: {istio: istio}
+  servers: [{port: {number: 80, name: http, protocol: HTTP}, hosts: ["*"]}]
+---
+""" + virtual_services("edge"),
+        "deployment": "istio", "service": "istio", "port": "http2",
+        "fix": None,
+    },
+    # ---- login ----
+    "oauth2-proxy": {
+        "title": "oauth2-proxy", "group": "login", "site": "https://github.com/oauth2-proxy/oauth2-proxy",
+        "chart": ["oauth2-proxy", "https://oauth2-proxy.github.io/manifests"], "version": None,
+        "values": """
+replicaCount: 2
+config:
+  clientID: test
+  clientSecret: test
+  cookieSecret: 0123456789abcdef0123456789abcdef
+  configFile: |-
+    provider = "github"
+    email_domains = [ "*" ]
+    upstreams = [ "http://shop" ]
+    skip_auth_routes = [ "^/" ]
+""",
+        "deployment": "oauth2-proxy", "service": "oauth2-proxy", "port": "http",
+        "fix": """
+lifecycle: {preStop: {sleep: {seconds: 5}}}
+""",
+    },
+    "dex": {
+        "title": "Dex", "group": "login", "site": "https://github.com/dexidp/dex",
+        "chart": ["dex", "https://charts.dexidp.io"], "version": None,
+        "values": """
+replicaCount: 2
+config:
+  issuer: http://dex.example/dex
+  storage: {type: kubernetes, config: {inCluster: true}}
+  enablePasswordDB: true
+""",
+        "deployment": "dex", "service": "dex", "port": "http", "ask": {"path": "/dex/.well-known/openid-configuration"},
+        "fix": None, "patch": {"spec": {"template": {"spec": {"containers": [{"name": "dex", "lifecycle": {"preStop": {"sleep": {"seconds": 5}}}}]}}}},
+    },
+    "oathkeeper": {
+        "title": "Ory Oathkeeper", "group": "login", "site": "https://github.com/ory/oathkeeper",
+        "chart": ["oathkeeper", "https://k8s.ory.sh/helm/charts"], "version": None,
+        "values": """
+replicaCount: 2
+maester: {enabled: false}
+oathkeeper:
+  config:
+    authenticators: {noop: {enabled: true}}
+    authorizers: {allow: {enabled: true}}
+    mutators: {noop: {enabled: true}}
+  accessRules: |
+    [{"id": "shop", "upstream": {"url": "http://shop"}, "match": {"url": "http://shop.example/<.*>", "methods": ["GET"]},
+      "authenticators": [{"handler": "noop"}], "authorizer": {"handler": "allow"}, "mutators": [{"handler": "noop"}]}]
+""",
+        "deployment": "oathkeeper", "service": "oathkeeper-proxy", "port": "http",
+        "fix": """
+deployment: {lifecycle: {preStop: {sleep: {seconds: 5}}}}
+""",
+    },
+    # ---- gateways for AI models ----
+    "litellm": {
+        "title": "LiteLLM", "group": "ai", "site": "https://github.com/BerriAI/litellm",
+        "first": ["postgres"],
+        "chart": ["oci://ghcr.io/berriai/litellm-helm", None], "version": None,
+        "values": """
+replicaCount: 2
+masterkey: sk-test
+db:
+  useExisting: true
+  deployStandalone: false
+  endpoint: postgres
+  database: postgres
+  secret: {name: postgres, usernameKey: username, passwordKey: password}
+proxy_config:
+  model_list:
+    - model_name: shop
+      litellm_params: {model: openai/shop, api_base: "http://shop/v1", api_key: none}
+""",
+        "deployment": "litellm", "service": "litellm", "port": "http", "ask": CHAT,
+        "fix": """
+lifecycle: {preStop: {sleep: {seconds: 5}}}
+""",
+    },
+    "bifrost": {
+        "title": "Bifrost", "group": "ai", "site": "https://github.com/maximhq/bifrost",
+        "chart": ["bifrost", "https://maximhq.github.io/bifrost/helm-charts"], "version": None,
+        "values": """
+replicaCount: 2
+image: {tag: v2.4.0}
+storage: {persistence: {enabled: false}}
+bifrost:
+  providers:
+    openai:
+      keys: [{name: test, value: sk-test, weight: 1, models: ["*"]}]
+      network_config: {base_url: "http://shop", allow_private_network: true}
+""",
+        "deployment": "bifrost", "service": "bifrost", "port": "http",
+        "ask": {**CHAT, "data": CHAT["data"].replace('"shop"', '"openai/shop"')},
+        "fix": None,
+    },
+    "vllm-router": {
+        "title": "vLLM production stack, router", "group": "ai", "site": "https://github.com/vllm-project/production-stack",
+        "chart": ["vllm-stack", "https://vllm-project.github.io/production-stack"], "version": None,
+        "values": """
+servingEngineSpec: {enableEngine: false}
+routerSpec:
+  replicaCount: 2
+  serviceDiscovery: static
+  staticBackends: http://shop
+  staticModels: shop
+""",
+        "deployment": "vllm-router-deployment-router", "service": "vllm-router-router-service", "port": "router-sport", "ask": CHAT,
+        "fix": None, "patch": {"spec": {"template": {"spec": {"containers": [{"name": "router-container", "lifecycle": {"preStop": {"sleep": {"seconds": 5}}}}]}}}},
+    },
+    "agentgateway": {
+        "title": "agentgateway", "group": "ai", "site": "https://github.com/agentgateway/agentgateway",
+        "chart": ["oci://cr.agentgateway.dev/charts/agentgateway-standalone", None], "version": None,
+        "values": """
+replicaCount: 2
+gateway: {service: {type: ClusterIP}}
+config:
+  binds:
+    - port: 4000
+      listeners:
+        - protocol: HTTP
+          routes:
+            - backends: [{host: "shop:80"}]
+""",
+        "deployment": "agentgateway", "service": "agentgateway", "port": "http",
+        "fix": None,
+    },
+    # ---- others that everybody knows ----
+    "argocd": {
+        "title": "Argo CD", "group": "tool", "site": "https://github.com/argoproj/argo-cd",
+        "chart": ["argo-cd", "https://argoproj.github.io/argo-helm"], "version": None,
+        "values": """
+configs: {params: {server.insecure: true}}
+server: {replicas: 2}
+dex: {enabled: false}
+notifications: {enabled: false}
+applicationSet: {replicas: 0}
+""",
+        "deployment": "argocd-server", "service": "argocd-server", "port": "http", "ask": {"path": "/api/version"},
+        "fix": """
+server: {lifecycle: {preStop: {sleep: {seconds: 5}}}}
+""",
+    },
+    "grafana": {
+        "title": "Grafana", "group": "tool", "site": "https://github.com/grafana/grafana",
+        "chart": ["grafana", "https://grafana-community.github.io/helm-charts"], "version": None,
+        "values": """
+replicas: 2
+""",
+        "deployment": "grafana", "service": "grafana", "port": "service", "ask": {"path": "/login"},
+        "fix": """
+lifecycleHooks: {preStop: {sleep: {seconds: 5}}}
+""",
+    },
+    "podinfo": {
+        "title": "podinfo", "group": "control", "site": "https://github.com/stefanprodan/podinfo", "note": "A small program that waits by itself before it stops. It has to lose nothing",
+        "chart": ["podinfo", "https://stefanprodan.github.io/podinfo"], "version": None,
+        "values": """
+replicaCount: 2
+""",
+        "deployment": "podinfo", "service": "podinfo", "port": "http",
+        "fix": None,
+    },
+}

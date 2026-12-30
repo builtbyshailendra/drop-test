@@ -3,8 +3,11 @@ package fix
 
 import (
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 
+	"github.com/builtbyshailendra/drop-test/internal/agent"
 	"github.com/builtbyshailendra/drop-test/internal/kube"
 	"github.com/builtbyshailendra/drop-test/internal/trial"
 	"github.com/builtbyshailendra/drop-test/internal/why"
@@ -17,8 +20,8 @@ type Fix struct {
 	InCode []string    // what only a change of the program can solve
 }
 
-// For works out a fix for these findings. path is the page that was asked for, and version the cluster's minor version.
-func For(f *why.Finding, d kube.Object, port any, path string, version int) *Fix {
+// For works out a fix for these findings. load says what was asked for, and version is the cluster's minor version.
+func For(f *why.Finding, d kube.Object, port any, load agent.Load, version int) *Fix {
 	x := &Fix{Patch: kube.Object{}}
 	program := trial.Program(d, port)
 	container := kube.Object{}
@@ -27,8 +30,18 @@ func For(f *why.Finding, d kube.Object, port any, path string, version int) *Fix
 	grace := trial.Number(d, 30, "spec", "template", "spec", "terminationGracePeriodSeconds")
 	step := func(format string, a ...any) { x.Steps = append(x.Steps, fmt.Sprintf(format, a...)) }
 
-	if f.Has(why.TooEarly) {
-		probe := kube.Object{"httpGet": kube.Object{"path": path, "port": portFor(program, port)}, "periodSeconds": 2, "timeoutSeconds": timeout(f), "failureThreshold": 3}
+	if f.Has(why.TooEarly) && load.Method != "GET" {
+		x.InCode = append(x.InCode, fmt.Sprintf("The readiness probe has to say no until %s %s works. A probe can only ask for a page with GET, so the program needs one that knows this.", load.Method, load.Path))
+	} else if f.Has(why.TooEarly) {
+		page := kube.Object{"path": load.Path, "port": portFor(program, port)}
+		headers := []any{}
+		for _, name := range slices.Sorted(maps.Keys(load.Headers)) {
+			headers = append(headers, kube.Object{"name": name, "value": load.Headers[name]})
+		}
+		if len(headers) > 0 { // without them, the probe would ask for something else
+			page["httpHeaders"] = headers
+		}
+		probe := kube.Object{"httpGet": page, "periodSeconds": 2, "timeoutSeconds": timeout(f), "failureThreshold": 3}
 		if _, ok := program["readinessProbe"]; ok {
 			// other kinds of probes have to go, or there would be two
 			for _, other := range []string{"tcpSocket", "exec", "grpc"} {
@@ -36,9 +49,9 @@ func For(f *why.Finding, d kube.Object, port any, path string, version int) *Fix
 					probe[other] = nil
 				}
 			}
-			step("The readiness probe asks for %s, so a pod only gets traffic when that works.", path)
+			step("The readiness probe asks for %s, so a pod only gets traffic when that works.", load.Path)
 		} else {
-			step("A readiness probe on %s, so a pod only gets traffic when that works.", path)
+			step("A readiness probe on %s, so a pod only gets traffic when that works.", load.Path)
 		}
 		container["readinessProbe"] = probe
 	}

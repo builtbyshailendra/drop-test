@@ -66,6 +66,37 @@ func TestHowRequestsEnd(t *testing.T) {
 	}
 }
 
+// Users and knocks have to ask for the same thing, and agree on what a good answer is.
+func TestWhatIsSent(t *testing.T) {
+	var asked []string
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		asked = append(asked, strings.Join([]string{r.Method, r.Host, r.URL.Path, r.Header.Get("Content-Type"), string(body)}, " "))
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer s.Close()
+	l := Load{Target: strings.TrimPrefix(s.URL, "http://"), Host: "shop", Method: "POST", Path: "/buy", Data: `{"n":1}`, Timeout: 1000,
+		Headers: map[string]string{"host": "shop.example", "Content-Type": "application/json"}}
+	for expect, want := range map[int]bool{0: true, 404: true, 200: false} {
+		asked = nil
+		l.Expect = expect
+		a := &agent{load: l, idle: make(chan *conn, 1)}
+		if r := a.one(false); (r.Kind == OK) != want || r.Status != 404 {
+			t.Errorf("expect %d: %+v", expect, r)
+		}
+		c, err := net.Dial("tcp", l.Target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ask(c, l) != want {
+			t.Errorf("expect %d: the knock disagrees", expect)
+		}
+		if one := `POST shop.example /buy application/json {"n":1}`; len(asked) != 2 || asked[0] != one || asked[1] != one {
+			t.Errorf("asked %q", asked)
+		}
+	}
+}
+
 // An open connection that closes is tried once more for a GET. For a POST that could order something twice.
 func TestAnOpenConnectionThatCloses(t *testing.T) {
 	for method, want := range map[string]Request{"GET": {Kind: OK, Twice: true, Reused: true}, "POST": {Kind: CutIdle, Reused: true}} {

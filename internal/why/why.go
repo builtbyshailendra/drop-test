@@ -308,6 +308,9 @@ func (f *Finding) reasons(t *trial.Timeline, d kube.Object, container map[string
 			default:
 				r.Headline = fmt.Sprintf("New pods get traffic up to %s before %s works.", seconds(works), path)
 			}
+			if c := codes(f.Lost, id); c != "" {
+				add("Until then they answer %s.", c)
+			}
 			if probe, ok := container["readinessProbe"]; !ok {
 				add("There is no readiness probe, so Kubernetes thinks a pod is ready as soon as its program starts.")
 			} else if at := trial.Text(probe, "httpGet", "path"); at != "" {
@@ -366,7 +369,9 @@ func (f *Finding) reasons(t *trial.Timeline, d kube.Object, container map[string
 			r.Headline = "I can't tell why these were lost."
 			kinds := map[string]int{}
 			for _, l := range f.Lost {
-				if l.Reason == Unknown {
+				if l.Reason == Unknown && l.Kind == agent.ServerError {
+					kinds[fmt.Sprintf("answer %d", l.Status)]++
+				} else if l.Reason == Unknown {
 					kinds[l.Kind]++
 				}
 			}
@@ -417,6 +422,18 @@ func (f *Finding) reasons(t *trial.Timeline, d kube.Object, container map[string
 		}
 		return f.Reasons[i].ID < f.Reasons[j].ID
 	})
+}
+
+// codes lists the status codes that these lost requests got as an answer.
+func codes(lost []Lost, reason string) string {
+	var out []string
+	for _, l := range lost {
+		if c := fmt.Sprint(l.Status); l.Reason == reason && l.Kind == agent.ServerError && !slices.Contains(out, c) {
+			out = append(out, c)
+		}
+	}
+	slices.Sort(out)
+	return strings.Join(out, " or ")
 }
 
 func blamed(t *trial.Timeline, names map[string]int) []*trial.Pod {
