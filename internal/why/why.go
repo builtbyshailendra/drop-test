@@ -52,6 +52,8 @@ type Finding struct {
 	Twice   int      // requests that got an answer only when they were sent a second time
 	Lag     float64  // how long after a pod was told to go requests still went to it
 	Longest float64  // the longest good answer
+	// Waited are requests that did get a good answer, but much later than any before the change.
+	Waited []trial.Request
 	// Late says for each old pod when the last request came that it didn't answer. By then the list of endpoints
 	// didn't have the pod any more, but the machines that pass requests on didn't know that yet.
 	Late map[string]float64
@@ -64,7 +66,16 @@ const unlisted = 2 // seconds after which every machine knows that a pod was tol
 // Explain names a reason for every lost request.
 func Explain(t *trial.Timeline, deployment kube.Object, port any, path string) *Finding {
 	f := &Finding{Late: map[string]float64{}}
+	usual := 0.0
 	for _, r := range t.Requests {
+		if r.Kind == agent.OK && r.At < t.Changed {
+			usual = max(usual, r.Took)
+		}
+	}
+	for _, r := range t.Requests {
+		if r.Kind == agent.OK && r.At >= t.Changed && r.Took > usual+0.5 {
+			f.Waited = append(f.Waited, r)
+		}
 		if r.Kind == agent.OK && r.Took > f.Longest {
 			f.Longest = r.Took
 		}
@@ -167,6 +178,10 @@ func one(t *trial.Timeline, r trial.Request, grace float64, n int) (reason, pod 
 		// A program answered badly or not at all.
 		for _, p := range t.Pods {
 			if p.SentAt(from) && from < trial.First(p.Works)+slack && !p.Old {
+				return TooEarly, p.Name
+			}
+			// If nobody was there at first, it had to try again and again to get a connection. The error comes from the pod that took it.
+			if r.Kind == agent.ServerError && t.SentCount(from) == 0 && !p.Old && p.HearsAt(to) && !p.WorksAt(to) {
 				return TooEarly, p.Name
 			}
 		}
@@ -285,9 +300,12 @@ func (f *Finding) reasons(t *trial.Timeline, d kube.Object, container map[string
 				listens = max(listens, trial.First(p.Hears)-trial.First(p.Sent))
 				works = max(works, trial.First(p.Works)-trial.First(p.Sent))
 			}
-			if listens > slack {
+			switch {
+			case listens > slack && works > listens+0.3 && works != trial.Never:
+				r.Headline = fmt.Sprintf("New pods get traffic up to %s before they listen, and %s before %s works.", seconds(listens), seconds(works), path)
+			case listens > slack:
 				r.Headline = fmt.Sprintf("New pods get traffic up to %s before they listen.", seconds(listens))
-			} else {
+			default:
 				r.Headline = fmt.Sprintf("New pods get traffic up to %s before %s works.", seconds(works), path)
 			}
 			if probe, ok := container["readinessProbe"]; !ok {
@@ -360,6 +378,13 @@ func (f *Finding) reasons(t *trial.Timeline, d kube.Object, container map[string
 	}
 	if slow := deaf(t, grace, f.Longest); slow > 0 {
 		f.Remarks = append(f.Remarks, Reason{ID: Deaf, Headline: fmt.Sprintf("Old pods don't react when they are told to stop. Kubernetes waits %s for each of them and then kills it.", seconds(grace))})
+	}
+	if n := len(f.Waited); n > 0 {
+		longest := 0.0
+		for _, r := range f.Waited {
+			longest = max(longest, r.Took)
+		}
+		f.Remarks = append(f.Remarks, Reason{ID: "waited", Headline: fmt.Sprintf("%d more got an answer, but had to wait for it for up to %s.", n, seconds(longest))})
 	}
 	if f.Twice > 0 {
 		f.Remarks = append(f.Remarks, Reason{ID: "sent-twice", Headline: fmt.Sprintf(

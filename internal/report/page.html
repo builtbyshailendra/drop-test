@@ -3,6 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Drop Test: {{.R.Deployment}}</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M3 7h26v20H3z' fill='%23c8965a'/><path d='M13 7h6v9h-6z' fill='%23fff'/><path d='M3 7h26' stroke='%236b4a24' stroke-width='2'/></svg>">
 <style>
 :root { --paper:#f4f6f3; --card:#fff; --ink:#1c241f; --soft:#5a6a60; --line:#d3dbd4; --sent:#2c66c4; --works:#3f9b5f; --lost:#d02c2c; --hole:#fbe3e0; color-scheme: light; }
 @media (prefers-color-scheme: dark) { :root { --paper:#141a17; --card:#1c2420; --ink:#ebf1ed; --soft:#9db0a4; --line:#34413a; --sent:#77a5f4; --works:#6bc78b; --lost:#ff7467; --hole:#4a2523; color-scheme: dark; } }
@@ -16,6 +17,7 @@ figure { margin: 14px 0 8px; background: var(--card); border: 1px solid var(--li
 svg { display: block; min-width: 640px; width: 100%; height: auto; } svg text { font: 12px system-ui, sans-serif; fill: var(--ink); } svg .s { fill: var(--soft); }
 .key { display: flex; flex-wrap: wrap; gap: 6px 22px; font-size: .9rem; color: var(--soft); } .key i { display: inline-block; width: 22px; height: 8px; margin-right: 6px; vertical-align: middle; }
 ul { padding-left: 1.2em; max-width: 76ch; } li { margin-bottom: 6px; } .why { list-style: none; padding: 0; } .why li { display: grid; grid-template-columns: 3.4em 1fr; } .why b { text-align: right; padding-right: 1em; }
+a { color: inherit; } .made { margin-top: 48px; }
 pre { background: var(--card); border: 1px solid var(--line); padding: 14px 16px; overflow-x: auto; font: 14px/1.5 ui-monospace, Menlo, Consolas, monospace; }
 </style>
 <h1>Drop Test: {{.R.Deployment}}</h1>
@@ -31,4 +33,5 @@ pre { background: var(--card); border: 1px solid var(--line); padding: 14px 16px
 {{if .R.Steps}}<h2>The fix</h2><ul>{{range .R.Steps}}<li>{{.}}</li>{{end}}</ul><pre>{{.Patch}}</pre>
 <p class="soft">The first rollout after this change still loses requests, because the old pods still leave in the old way.</p>{{end}}
 {{if .R.InCode}}<h2>What only the program can do</h2><ul>{{range .R.InCode}}<li>{{.}}</li>{{end}}</ul>{{end}}
+<p class="soft made">Made with <a href="https://github.com/builtbyshailendra/drop-test">Drop Test</a>.</p>
 </html>
