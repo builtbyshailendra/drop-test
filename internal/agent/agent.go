@@ -236,6 +236,23 @@ func harmless(method string) bool {
 	return false
 }
 
+// open takes a connection that is still open and not in use. Browsers and libraries first look if the server has closed
+// it in the meantime, so this does it too.
+func (a *agent) open() *conn {
+	for {
+		select {
+		case c := <-a.idle:
+			c.SetReadDeadline(time.Now().Add(time.Millisecond))
+			if _, err := c.r.Peek(1); errors.Is(err, os.ErrDeadlineExceeded) { // nothing to read, not even the end
+				return c
+			}
+			c.Close()
+		default:
+			return nil
+		}
+	}
+}
+
 func (a *agent) try(keep bool, deadline time.Time) Request {
 	l := a.load
 	r := Request{At: now(), Kind: OK}
@@ -248,11 +265,8 @@ func (a *agent) try(keep bool, deadline time.Time) Request {
 
 	var c *conn
 	if keep {
-		select {
-		case c = <-a.idle:
-			r.Reused = true
-		default:
-		}
+		c = a.open()
+		r.Reused = c != nil
 	}
 	if c == nil {
 		n, err := (&net.Dialer{Deadline: deadline}).Dial("tcp", l.Target)

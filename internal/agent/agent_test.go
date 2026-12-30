@@ -133,6 +133,25 @@ func TestAnOpenConnectionThatCloses(t *testing.T) {
 	}
 }
 
+// If the server has closed an open connection some time ago, everybody sees that and opens a new one. Nothing is lost.
+func TestAConnectionThatWasClosedBefore(t *testing.T) {
+	target := server(t, func(c net.Conn, n int64) {
+		io.WriteString(c, fine)
+		if n == 1 {
+			c.Close()
+		}
+	})
+	a := &agent{load: Load{Target: target, Method: "POST", Path: "/", Timeout: 1000}, idle: make(chan *conn, 1)}
+	a.one(true)
+	time.Sleep(50 * time.Millisecond)
+	if r := a.one(true); r.Kind != OK || r.Reused || r.Twice {
+		t.Errorf("%+v", r)
+	}
+	if r := a.one(true); r.Kind != OK || !r.Reused {
+		t.Errorf("one that is still open has to be used: %+v", r)
+	}
+}
+
 // The whole agent, spoken to like from the command line: it knocks, it sends, it notices a pod that stops.
 func TestRun(t *testing.T) {
 	var ready atomic.Bool

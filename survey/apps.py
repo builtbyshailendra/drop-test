@@ -11,6 +11,7 @@ first       charts or files that have to be there before
 deployment, service, port    what to test
 ask         a short question. Without it: GET / with the host shop.example. Only 200 is a good answer
 long        a question whose answer takes 20 seconds, and None if the program can't be asked one
+rate        short questions a second, if 100 are too many for the small machine that the test runs on
 update      a command that starts an update, if a controller undoes the usual restart
 fix         the values that end the losses, or None if there are none or no value does it
 patch       if no value does it: a patch for the deployment, only to show what would help
@@ -313,7 +314,7 @@ oathkeeper:
 """,
         "deployment": "oathkeeper", "service": "oathkeeper-proxy", "port": "http",
         "fix": """
-deployment: {lifecycle: {preStop: {sleep: {seconds: 5}}}}
+deployment: {lifecycle: {preStop: {sleep: {seconds: 30}}}}
 """,
     },
     # ---- gateways for AI models ----
@@ -335,7 +336,7 @@ proxy_config:
     - model_name: shop
       litellm_params: {model: openai/shop, api_base: "http://shop/v1", api_key: none}
 """,
-        "deployment": "litellm", "service": "litellm", "port": "http", **chat("shop", "/health/readiness", **KEY),
+        "deployment": "litellm", "service": "litellm", "port": "http", "rate": 25, **chat("shop", "/health/readiness", **KEY),
         "fix": """
 lifecycle: {preStop: {sleep: {seconds: 5}}}
 """,
@@ -369,7 +370,7 @@ routerSpec:
   staticBackends: http://shop.vllm-router.svc.cluster.local:80
   staticModels: shop
 """,
-        "deployment": "vllm-router-deployment-router", "service": "vllm-router-router-service", "port": "router-sport", **chat("shop", "/health"),
+        "deployment": "vllm-router-deployment-router", "service": "vllm-router-router-service", "port": "router-sport", "rate": 25, **chat("shop", "/health"),
         "fix": None, "patch": {"spec": {"template": {"spec": {"containers": [{"name": "router-container", "lifecycle": {"preStop": {"sleep": {"seconds": 5}}}}]}}}},
     },
     "agentgateway": {

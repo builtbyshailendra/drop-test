@@ -10,6 +10,8 @@ Each combination runs three times, and the one with the middle number of lost re
 """
 import argparse, itertools, json, os, subprocess, sys, tempfile
 
+from film import film
+
 args = argparse.ArgumentParser()
 args.add_argument("program")
 args.add_argument("--kubectl", default="kubectl")
@@ -49,24 +51,6 @@ def shop(strategy, probe, wait, stop):
         {"apiVersion": "v1", "kind": "Service", "metadata": {"name": "shop"}, "spec": {"selector": labels, "ports": [{"port": 80, "targetPort": "http"}]}}]})
 
 
-def short(result):
-    """Only what the page draws. Times are in hundredths of a second since the change."""
-    r = result["rounds"][0]
-    at = lambda x: None if x is None else round((x - r["changed"]) * 100)
-    first, last = max(0, r["changed"] - 1), min(r["length"], r["quiet"] + 1)
-    names = [p["name"] for p in r["pods"]]
-    why = [x["id"] for x in r["reasons"]]
-    waits = [(w["at"], w["at"] + w["took"]) for w in r["waited"]]
-    spans = lambda s: [[at(max(a, first)), at(min(last, last if b is None else b))] for a, b in s if a < last and (b is None or b > first)]
-    return {
-        "all": r["requests"], "lost": [[at(l["at"]), names.index(l["pod"]) if l["pod"] else -1, why.index(l["reason"])] for l in r["lost_requests"]],
-        "from": at(first), "to": at(last),
-        # how many had to wait for their answer, for how long at most, and how many of them were waiting at each tenth of a second
-        "waited": [len(waits), max((b - a for a, b in waits), default=0), [sum(a <= first + i / 10 < b for a, b in waits) for i in range(int((last - first) * 10) + 1)] if waits else []],
-        "pods": [{"old": p["old"], "sent": spans(p["gets_traffic"]), "works": spans(p["answers"]), "late": at(p["last_late_request"] or None)} for p in r["pods"]],
-        "why": [[x["lost"], x["says"], x["evidence"] or []] for x in r["reasons"]], "also": [x["says"] for x in r["remarks"] if x["id"] != "waited"]}
-
-
 kubectl("delete", "namespace", SPACE, "--ignore-not-found")
 kubectl("create", "namespace", SPACE)
 rollouts = {}
@@ -86,7 +70,7 @@ try:
                             "--no-fix", "--json", file, "--patch", ""], stdout=subprocess.DEVNULL)
             runs.append(json.load(open(file)))
         runs.sort(key=lambda r: r["rounds"][0]["lost"])
-        rollouts[name] = short(runs[len(runs) // 2])
+        rollouts[name] = film(runs[len(runs) // 2]["rounds"][0])
         print(name, STRATEGY[a]["type"], PROBE[b], WAIT[c], STOP[d], [f"{r['rounds'][0]['lost']} of {r['rounds'][0]['requests']}, {len(r['rounds'][0]['waited'])} waited" for r in runs],
               [w[:2] for w in rollouts[name]["why"]], flush=True)
 finally:

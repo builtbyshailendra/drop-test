@@ -10,6 +10,9 @@ import argparse, json, os, re, subprocess, sys, tempfile, time
 
 from apps import APPS, LONG, SHORT
 
+sys.path.append(os.path.join(os.path.dirname(__file__), "..", "e2e"))
+from film import film
+
 args = argparse.ArgumentParser()
 args.add_argument("app", nargs="?")
 args.add_argument("--list", metavar="PATTERN", help="print the names of the programs that match, as JSON")
@@ -139,7 +142,7 @@ def measure(name, ask, *more):
             words += ["--" + k, ask[k]]
     if "update" in app:
         words += ["--with", app["update"]]
-    runs = []
+    runs, films = [], []
     for n in range(args.times):
         quiet()
         file = os.path.join(args.raw, f"{args.app}-{name}-{n}.json".replace(" ", "-"))
@@ -154,8 +157,10 @@ def measure(name, ask, *more):
         runs.append({"lost": x["lost"], "requests": x["requests"], "seconds": x["settled"] and round(x["settled"] - x["changed"], 1), "ways": ways, "took": took,
                      "waited": len(x["waited"]), "sent_twice": x["sent_twice"], "reasons": [[y["id"], y["lost"], y["says"], y["evidence"] or []] for y in x["reasons"]],
                      "remarks": [y["says"] for y in x["remarks"]]})
+        films.append(film(x))
         print(f"  {name} {n + 1}: {x['lost']} of {x['requests']} lost {ways or ''}" + (f", after {took[0]:.0f} to {took[-1]:.0f} s" if took else ""), *(f"\n      {y['lost']}  {y['says']}" for y in x["reasons"]), flush=True)
-    return runs
+    middle = sorted(range(len(runs)), key=lambda n: runs[n]["lost"])[len(runs) // 2]
+    return {"runs": runs, "film": films[middle]}
 
 
 def settings():
@@ -179,7 +184,7 @@ def main():
         else:
             name, chart, repo, namespace = x
             install(name, chart, repo, namespace)
-    result = {"app": args.app, "title": app["title"], "group": app["group"], "site": app["site"], "note": app.get("note", ""), "cases": []}
+    result = {"app": args.app, "title": app["title"], "group": app["group"], "site": app["site"], "note": app.get("note", ""), "rate": app.get("rate", 100), "cases": []}
 
     def case(name, *values, patch=None):
         print(name, flush=True)
@@ -190,7 +195,7 @@ def main():
             kubectl("patch", "deployment", app["deployment"], "--patch", json.dumps(patch))
         quiet()
         now = {"name": name, "values": [v.strip() for v in values], "patch": patch, "settings": settings()}
-        now["short"] = measure(name + " short", app.get("ask") or SHORT)
+        now["short"] = measure(name + " short", app.get("ask") or SHORT, "--rate", str(app.get("rate", 100)))
         # An answer that takes 20 seconds. Five of them begin every second, so about a hundred are on their way at any time.
         if app.get("long", LONG):
             now["long"] = measure(name + " long", app.get("long", LONG), "--rate", "5", "--timeout", "60s", "--contain", "theend")
@@ -215,11 +220,11 @@ def main():
     for c in result["cases"]:
         for kind in ("short", "long"):
             why = {}
-            for r in c.get(kind, []):
+            for r in c.get(kind, {"runs": []})["runs"]:
                 for y in r["reasons"]:
                     why[y[2]] = why.get(y[2], 0) + y[1]
             if kind in c:
-                summary.append(f"| {c['name']}, {kind} answers | {', '.join(str(r['lost']) + ' of ' + str(r['requests']) for r in c[kind])} | {'<br>'.join(f'{n}: {w}' for w, n in why.items())} |")
+                summary.append(f"| {c['name']}, {kind} answers | {', '.join(str(r['lost']) + ' of ' + str(r['requests']) for r in c[kind]['runs'])} | {'<br>'.join(f'{n}: {w}' for w, n in why.items())} |")
     if os.getenv("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
             f.write("\n".join(summary) + "\n")
