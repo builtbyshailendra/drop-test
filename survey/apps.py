@@ -166,7 +166,7 @@ nginx:
     },
     "haproxy": {
         "title": "HAProxy Ingress Controller", "group": "gateway", "site": "https://github.com/haproxytech/kubernetes-ingress", "note": "by HAProxy Technologies",
-        "about": "Takes one more request over each open connection, and 25 seconds later it's ended from inside, although its pod has 60.",
+        "about": "Takes one more request over each open connection, and 25 seconds later it's ended from inside, although its pod has 60. So it has to be told to finish before Kubernetes says stop.",
         "chart": ["kubernetes-ingress", "https://haproxytech.github.io/helm-charts"], "version": None,
         "values": """
 controller:
