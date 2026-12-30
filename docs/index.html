@@ -1,57 +1,126 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Drop Test: shop</title>
-<style>
-:root { --paper:#f4f6f3; --card:#fff; --ink:#1c241f; --soft:#5a6a60; --line:#d3dbd4; --sent:#2c66c4; --works:#3f9b5f; --lost:#d02c2c; --hole:#fbe3e0; color-scheme: light; }
-@media (prefers-color-scheme: dark) { :root { --paper:#141a17; --card:#1c2420; --ink:#ebf1ed; --soft:#9db0a4; --line:#34413a; --sent:#77a5f4; --works:#6bc78b; --lost:#ff7467; --hole:#4a2523; color-scheme: dark; } }
-* { box-sizing: border-box; }
-body { margin: 0 auto; max-width: 1020px; padding: 48px 24px 72px; background: var(--paper); color: var(--ink); font: 16px/1.55 system-ui, sans-serif; }
-h1 { font-size: 2.1rem; line-height: 1.15; margin: 0 0 6px; letter-spacing: -.02em; }
-h2 { font-size: 1.3rem; margin: 44px 0 6px; } h3 { font-size: 1rem; margin: 22px 0 4px; }
-p { margin: 0 0 10px; max-width: 74ch; } .soft { color: var(--soft); }
-.big { font-size: 1.2rem; font-weight: 650; } .bad { color: var(--lost); } .good { color: var(--works); }
-figure { margin: 14px 0 8px; background: var(--card); border: 1px solid var(--line); padding: 14px 16px 8px; overflow-x: auto; }
-svg { display: block; min-width: 640px; width: 100%; height: auto; } svg text { font: 12px system-ui, sans-serif; fill: var(--ink); } svg .s { fill: var(--soft); }
-.key { display: flex; flex-wrap: wrap; gap: 6px 22px; font-size: .9rem; color: var(--soft); } .key i { display: inline-block; width: 22px; height: 8px; margin-right: 6px; vertical-align: middle; }
-ul { padding-left: 1.2em; max-width: 76ch; } li { margin-bottom: 6px; } .why { list-style: none; padding: 0; } .why li { display: grid; grid-template-columns: 3.4em 1fr; } .why b { text-align: right; padding-right: 1em; }
-pre { background: var(--card); border: 1px solid var(--line); padding: 14px 16px; overflow-x: auto; font: 14px/1.5 ui-monospace, Menlo, Consolas, monospace; }
-</style>
-<h1>Drop Test: shop</h1>
-<p class="soft">3 pods behind the service shop in demo, tested on a copy. 100 requests a second for /.</p>
+<title>Drop Test</title>
+<meta name="description" content="This Kubernetes deployment works. But every time it's updated, it drops requests. Change its settings until it drops none.">
+<meta property="og:title" content="Drop Test">
+<meta property="og:description" content="This Kubernetes deployment works. But every time it's updated, it drops requests. Change its settings until it drops none.">
+<meta property="og:image" content="https://builtbyshailendra.github.io/drop-test/page.png">
+<meta property="og:url" content="https://builtbyshailendra.github.io/drop-test/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M3 7h26v20H3z' fill='%23c8965a'/><path d='M13 7h6v9h-6z' fill='%23fff'/><path d='M3 7h26' stroke='%236b4a24' stroke-width='2'/></svg>">
+<link rel="preload" href="big-shoulders-stencil.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="red-hat-mono.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<header>
+  <h1>Drop Test</h1>
+  <svg class="marks" viewBox="0 0 250 120" aria-hidden="true">
+    <path d="M32 6 58 40H42V96H22V40H6ZM96 6 122 40H106V96H86V40H70ZM2 104H126V114H2Z"/>
+    <path d="M168 6H234L231 38C229 57 219 67 207 70V100H226V114H176V100H195V70C183 67 173 57 171 38ZM205 6 194 26 208 34 199 52 217 30 205 23 213 6Z" fill-rule="evenodd"/>
+  </svg>
+  <p class="lead">This Kubernetes deployment works. But every time it's updated, it drops requests. Change its settings until it drops none.</p>
+</header>
 
-<h2>As it is</h2>
-<p class="big bad">95 of 923 requests were lost while a new version was rolled out.</p>
+<section class="rig" aria-label="The test">
+  <div class="label" id="label">
+    <div class="result">
+      <p class="count"><b id="dropped">&nbsp;</b> <span id="of"></span></p>
+      <button type="button" id="again">Watch again</button>
+    </div>
+    <div class="chart"><canvas id="chart" role="img" aria-labelledby="says"></canvas><p class="stamp" id="stamp" hidden>Nothing dropped</p></div>
+    <p class="key"><span><i class="sent"></i>Kubernetes sends it requests</span><span><i class="works"></i>it answers</span><span><i class="hole"></i>it gets requests and doesn't answer</span><span><i class="drop"></i>a dropped request</span><span id="waiting" hidden><i class="wait"></i>requests that wait</span></p>
+    <p id="says" class="hidden" role="status"></p>
+  </div>
 
-<figure><svg viewBox="0 0 1000 328" role="img" aria-label="When each pod got traffic and when it answered"><path d="M246.3 18V306" stroke="var(--soft)" stroke-dasharray="3 3"/><text class="s" x="251.3" y="12">the change</text><text x="0" y="43.0">old 1</text><rect x="345.0" y="26.0" width="95.2" height="30" fill="var(--hole)"/><rect x="70.0" y="29.0" width="274.9" height="8" fill="var(--sent)"/><rect x="344.9" y="29.0" width="93.7" height="8" fill="var(--sent)" opacity=".45"/><rect x="70.0" y="40.0" width="274.3" height="8" fill="var(--works)"/><rect x="350.4" y="50.0" width="1.6" height="8" fill="var(--lost)"/><rect x="375.0" y="50.0" width="1.6" height="8" fill="var(--lost)"/><rect x="392.7" y="50.0" width="1.6" height="8" fill="var(--lost)"/><rect x="406.7" y="50.0" width="1.6" height="8" fill="var(--lost)"/><rect x="410.3" y="50.0" width="1.6" height="8" fill="var(--lost)"/><rect x="417.3" y="50.0" width="1.6" height="8" fill="var(--lost)"/><rect x="438.6" y="50.0" width="1.6" height="8" fill="var(--lost)"/><text x="0" y="57.0" style="fill:var(--lost)">7 lost</text><text x="0" y="89.0">old 2</text><rect x="450.8" y="72.0" width="74.0" height="30" fill="var(--hole)"/><rect x="70.0" y="75.0" width="376.7" height="8" fill="var(--sent)"/><rect x="446.7" y="75.0" width="76.5" height="8" fill="var(--sent)" opacity=".45"/><rect x="70.0" y="86.0" width="380.2" height="8" fill="var(--works)"/><rect x="447.4" y="96.0" width="1.6" height="8" fill="var(--lost)"/><rect x="449.2" y="96.0" width="1.6" height="8" fill="var(--lost)"/><rect x="456.2" y="96.0" width="1.6" height="8" fill="var(--lost)"/><rect x="465.0" y="96.0" width="1.6" height="8" fill="var(--lost)"/><rect x="475.5" y="96.0" width="1.6" height="8" fill="var(--lost)"/><rect x="477.3" y="96.0" width="1.6" height="8" fill="var(--lost)"/><rect x="480.8" y="96.0" width="1.6" height="8" fill="var(--lost)"/><rect x="484.4" y="96.0" width="1.6" height="8" fill="var(--lost)"/><rect x="487.9" y="96.0" width="1.6" height="8" fill="var(--lost)"/><rect x="491.4" y="96.0" width="1.6" height="8" fill="var(--lost)"/><rect x="495.0" y="96.0" width="1.6" height="8" fill="var(--lost)"/><rect x="498.4" y="96.0" width="1.6" height="8" fill="var(--lost)"/><rect x="502.0" y="96.0" width="1.6" height="8" fill="var(--lost)"/><rect x="512.5" y="96.0" width="1.6" height="8" fill="var(--lost)"/><rect x="523.2" y="96.0" width="1.6" height="8" fill="var(--lost)"/><text x="0" y="103.0" style="fill:var(--lost)">15 lost</text><text x="0" y="135.0">old 3</text><rect x="560.1" y="118.0" width="123.4" height="30" fill="var(--hole)"/><rect x="70.0" y="121.0" width="494.1" height="8" fill="var(--sent)"/><rect x="564.1" y="121.0" width="117.9" height="8" fill="var(--sent)" opacity=".45"/><rect x="70.0" y="132.0" width="489.4" height="8" fill="var(--works)"/><rect x="554.9" y="142.0" width="1.6" height="8" fill="var(--lost)"/><rect x="563.7" y="142.0" width="1.6" height="8" fill="var(--lost)"/><rect x="570.8" y="142.0" width="1.6" height="8" fill="var(--lost)"/><rect x="577.7" y="142.0" width="1.6" height="8" fill="var(--lost)"/><rect x="584.9" y="142.0" width="1.6" height="8" fill="var(--lost)"/><rect x="591.8" y="142.0" width="1.6" height="8" fill="var(--lost)"/><rect x="604.2" y="142.0" width="1.6" height="8" fill="var(--lost)"/><rect x="607.8" y="142.0" width="1.6" height="8" fill="var(--lost)"/><rect x="613.1" y="142.0" width="1.6" height="8" fill="var(--lost)"/><rect x="614.8" y="142.0" width="1.6" height="8" fill="var(--lost)"/><rect x="625.4" y="142.0" width="1.6" height="8" fill="var(--lost)"/><rect x="639.4" y="142.0" width="1.6" height="8" fill="var(--lost)"/><rect x="646.6" y="142.0" width="1.6" height="8" fill="var(--lost)"/><rect x="650.0" y="142.0" width="1.6" height="8" fill="var(--lost)"/><rect x="653.6" y="142.0" width="1.6" height="8" fill="var(--lost)"/><rect x="667.7" y="142.0" width="1.6" height="8" fill="var(--lost)"/><rect x="674.7" y="142.0" width="1.6" height="8" fill="var(--lost)"/><rect x="681.9" y="142.0" width="1.6" height="8" fill="var(--lost)"/><text x="0" y="149.0" style="fill:var(--lost)">18 lost</text><text x="0" y="181.0">new 1</text><rect x="338.0" y="164.0" width="266.2" height="30" fill="var(--hole)"/><rect x="337.2" y="167.0" width="652.8" height="8" fill="var(--sent)"/><rect x="602.9" y="178.0" width="387.1" height="8" fill="var(--works)"/><rect x="341.5" y="188.0" width="1.6" height="8" fill="var(--lost)"/><rect x="343.4" y="188.0" width="1.6" height="8" fill="var(--lost)"/><rect x="346.8" y="188.0" width="1.6" height="8" fill="var(--lost)"/><rect x="364.4" y="188.0" width="1.6" height="8" fill="var(--lost)"/><rect x="378.5" y="188.0" width="1.6" height="8" fill="var(--lost)"/><rect x="396.3" y="188.0" width="1.6" height="8" fill="var(--lost)"/><rect x="413.9" y="188.0" width="1.6" height="8" fill="var(--lost)"/><rect x="457.9" y="188.0" width="1.6" height="8" fill="var(--lost)"/><rect x="544.3" y="188.0" width="1.6" height="8" fill="var(--lost)"/><rect x="556.6" y="188.0" width="1.6" height="8" fill="var(--lost)"/><rect x="565.5" y="188.0" width="1.6" height="8" fill="var(--lost)"/><rect x="572.4" y="188.0" width="1.6" height="8" fill="var(--lost)"/><rect x="579.6" y="188.0" width="1.6" height="8" fill="var(--lost)"/><rect x="586.6" y="188.0" width="1.6" height="8" fill="var(--lost)"/><rect x="588.3" y="188.0" width="1.6" height="8" fill="var(--lost)"/><rect x="593.6" y="188.0" width="1.6" height="8" fill="var(--lost)"/><rect x="602.5" y="188.0" width="1.6" height="8" fill="var(--lost)"/><rect x="611.3" y="188.0" width="1.6" height="8" fill="var(--lost)"/><text x="0" y="195.0" style="fill:var(--lost)">18 lost</text><text x="0" y="227.0">new 2</text><rect x="443.7" y="210.0" width="268.0" height="30" fill="var(--hole)"/><rect x="443.3" y="213.0" width="546.7" height="8" fill="var(--sent)"/><rect x="710.4" y="224.0" width="279.6" height="8" fill="var(--works)"/><rect x="452.6" y="234.0" width="1.6" height="8" fill="var(--lost)"/><rect x="459.6" y="234.0" width="1.6" height="8" fill="var(--lost)"/><rect x="470.2" y="234.0" width="1.6" height="8" fill="var(--lost)"/><rect x="509.0" y="234.0" width="1.6" height="8" fill="var(--lost)"/><rect x="516.1" y="234.0" width="1.6" height="8" fill="var(--lost)"/><rect x="530.3" y="234.0" width="1.6" height="8" fill="var(--lost)"/><rect x="551.3" y="234.0" width="1.6" height="8" fill="var(--lost)"/><rect x="558.5" y="234.0" width="1.6" height="8" fill="var(--lost)"/><rect x="560.1" y="234.0" width="1.6" height="8" fill="var(--lost)"/><rect x="567.1" y="234.0" width="1.6" height="8" fill="var(--lost)"/><rect x="574.3" y="234.0" width="1.6" height="8" fill="var(--lost)"/><rect x="581.3" y="234.0" width="1.6" height="8" fill="var(--lost)"/><rect x="590.1" y="234.0" width="1.6" height="8" fill="var(--lost)"/><rect x="595.3" y="234.0" width="1.6" height="8" fill="var(--lost)"/><rect x="636.0" y="234.0" width="1.6" height="8" fill="var(--lost)"/><rect x="660.7" y="234.0" width="1.6" height="8" fill="var(--lost)"/><rect x="695.9" y="234.0" width="1.6" height="8" fill="var(--lost)"/><text x="0" y="241.0" style="fill:var(--lost)">17 lost</text><text x="0" y="273.0">new 3</text><rect x="551.3" y="256.0" width="257.4" height="30" fill="var(--hole)"/><rect x="550.6" y="259.0" width="439.4" height="8" fill="var(--sent)"/><rect x="808.2" y="270.0" width="181.8" height="8" fill="var(--works)"/><rect x="561.9" y="280.0" width="1.6" height="8" fill="var(--lost)"/><rect x="569.0" y="280.0" width="1.6" height="8" fill="var(--lost)"/><rect x="576.0" y="280.0" width="1.6" height="8" fill="var(--lost)"/><rect x="583.1" y="280.0" width="1.6" height="8" fill="var(--lost)"/><rect x="597.2" y="280.0" width="1.6" height="8" fill="var(--lost)"/><rect x="618.4" y="280.0" width="1.6" height="8" fill="var(--lost)"/><rect x="629.0" y="280.0" width="1.6" height="8" fill="var(--lost)"/><rect x="657.2" y="280.0" width="1.6" height="8" fill="var(--lost)"/><rect x="678.4" y="280.0" width="1.6" height="8" fill="var(--lost)"/><rect x="692.3" y="280.0" width="1.6" height="8" fill="var(--lost)"/><rect x="717.1" y="280.0" width="1.6" height="8" fill="var(--lost)"/><rect x="727.7" y="280.0" width="1.6" height="8" fill="var(--lost)"/><rect x="734.8" y="280.0" width="1.6" height="8" fill="var(--lost)"/><rect x="741.7" y="280.0" width="1.6" height="8" fill="var(--lost)"/><rect x="755.8" y="280.0" width="1.6" height="8" fill="var(--lost)"/><rect x="759.4" y="280.0" width="1.6" height="8" fill="var(--lost)"/><rect x="766.3" y="280.0" width="1.6" height="8" fill="var(--lost)"/><rect x="773.6" y="280.0" width="1.6" height="8" fill="var(--lost)"/><rect x="780.5" y="280.0" width="1.6" height="8" fill="var(--lost)"/><rect x="794.7" y="280.0" width="1.6" height="8" fill="var(--lost)"/><text x="0" y="287.0" style="fill:var(--lost)">20 lost</text><text class="s" x="246.3" y="322" text-anchor="middle">0 s</text><text class="s" x="422.6" y="322" text-anchor="middle">1 s</text><text class="s" x="598.9" y="322" text-anchor="middle">2 s</text><text class="s" x="775.2" y="322" text-anchor="middle">3 s</text><text class="s" x="951.5" y="322" text-anchor="middle">4 s</text></svg>
-<div class="key"><span><i style="background:var(--sent)"></i>Kubernetes sends it traffic</span><span><i style="background:var(--works)"></i>it answers</span><span><i style="background:var(--hole)"></i>it gets traffic and doesn't answer</span><span><i style="background:var(--lost);width:3px;height:12px"></i>a lost request</span></div></figure>
-<h3>Why</h3><ul class="why"><li><b>55</b><span>New pods get traffic up to 1.5 s before they listen.<br><span class="soft">There is no readiness probe, so Kubernetes thinks a pod is ready as soon as its program starts.</span></span></li><li><b>39</b><span>Old pods stop answering while requests are still on their way to them, for up to 0.7 s.<br><span class="soft">Kubernetes tells the pod to stop and takes it out of the service at the same moment. The second part takes a while to reach every machine. The last request came 0.7 s after the pod was told to go.</span><br><span class="soft">Nothing makes the pod wait before it stops.</span></span></li><li><b>1</b><span>Old pods drop the requests that they are working on when they are told to stop.<br><span class="soft">Nothing makes the pod wait before it stops.</span></span></li></ul>
+  <form class="pouch" id="settings" autocomplete="off">
+    <div class="sheet">
+      <h2>shop.yaml</h2>
+      <div class="yaml">
+        <p>spec:</p>
+        <p>  replicas: 3</p>
+        <p>  strategy:</p>
+        <p>    type: <select id="strategy" aria-label="Strategy"><option value="0">RollingUpdate</option><option value="1">Recreate</option></select></p>
+        <p>  template:</p>
+        <p>    spec:</p>
+        <p>      containers:</p>
+        <p>      - name: shop</p>
+        <p>        image: shop:2</p>
+        <div class="part" id="probe-part">
+          <p>        <label><input type="checkbox" id="probe">readinessProbe:</label></p>
+          <p>          httpGet:</p>
+          <p>            path: <select id="path" aria-label="Page that the readiness probe asks for"><option value="1">/alive</option><option value="2">/</option></select></p>
+          <p>            port: 8080</p>
+        </div>
+        <div class="part" id="wait-part">
+          <p>        <label><input type="checkbox" id="wait">lifecycle:</label></p>
+          <p>          preStop:</p>
+          <p>            sleep:</p>
+          <p>              seconds: 5</p>
+        </div>
+      </div>
+      <fieldset>
+        <legend>When Kubernetes tells the program to stop, it</legend>
+        <label><input type="radio" name="stop" value="0" checked>ends at once</label>
+        <label><input type="radio" name="stop" value="1">finishes its work first</label>
+      </fieldset>
+      <p class="small">After its start, the program needs 1.5 seconds until it listens, and 1.5 more until its pages work. In between, only /alive says yes.</p>
+    </div>
+  </form>
 
-<h2>With the fix</h2>
-<p class="big good">0 of 2,097 requests were lost while a new version was rolled out. So the true share is very likely below 0.14%.</p>
-<p class="soft">2 had to be sent a second time, because an old pod closed the open connection just then. Browsers and most libraries do that by themselves. Others show an error.</p>
-<figure><svg viewBox="0 0 1000 328" role="img" aria-label="When each pod got traffic and when it answered"><path d="M124.3 18V306" stroke="var(--soft)" stroke-dasharray="3 3"/><text class="s" x="129.3" y="12">the change</text><text x="0" y="43.0">old 1</text><rect x="70.0" y="29.0" width="209.0" height="8" fill="var(--sent)"/><rect x="70.0" y="40.0" width="479.6" height="8" fill="var(--works)"/><text x="0" y="89.0">old 2</text><rect x="70.0" y="75.0" width="372.1" height="8" fill="var(--sent)"/><rect x="70.0" y="86.0" width="643.5" height="8" fill="var(--works)"/><text x="0" y="135.0">old 3</text><rect x="70.0" y="121.0" width="538.9" height="8" fill="var(--sent)"/><rect x="70.0" y="132.0" width="807.4" height="8" fill="var(--works)"/><text x="0" y="181.0">new 1</text><rect x="276.3" y="167.0" width="713.7" height="8" fill="var(--sent)"/><rect x="235.2" y="178.0" width="754.8" height="8" fill="var(--works)"/><text x="0" y="227.0">new 2</text><rect x="439.5" y="213.0" width="550.5" height="8" fill="var(--sent)"/><rect x="390.0" y="224.0" width="600.0" height="8" fill="var(--works)"/><text x="0" y="273.0">new 3</text><rect x="602.3" y="259.0" width="387.7" height="8" fill="var(--sent)"/><rect x="551.6" y="270.0" width="438.4" height="8" fill="var(--works)"/><text class="s" x="124.3" y="322" text-anchor="middle">0 s</text><text class="s" x="232.8" y="322" text-anchor="middle">2 s</text><text class="s" x="341.3" y="322" text-anchor="middle">4 s</text><text class="s" x="449.8" y="322" text-anchor="middle">6 s</text><text class="s" x="558.3" y="322" text-anchor="middle">8 s</text><text class="s" x="666.8" y="322" text-anchor="middle">10 s</text><text class="s" x="775.3" y="322" text-anchor="middle">12 s</text><text class="s" x="883.8" y="322" text-anchor="middle">14 s</text></svg>
-<div class="key"><span><i style="background:var(--sent)"></i>Kubernetes sends it traffic</span><span><i style="background:var(--works)"></i>it answers</span><span><i style="background:var(--hole)"></i>it gets traffic and doesn't answer</span><span><i style="background:var(--lost);width:3px;height:12px"></i>a lost request</span></div></figure>
+  <ul class="why" id="why"></ul>
+</section>
 
+<div class="pair">
+<section aria-labelledby="grid-title">
+  <h2 id="grid-title">All 24 results</h2>
+  <p>Each combination ran three times on a real cluster with Kubernetes <span id="version">1.37</span>, and <a href="https://github.com/builtbyshailendra/drop-test/actions/workflows/record.yml">the log is public</a>. These are the dropped requests of the run in the middle. Choose one to watch it.</p>
+  <div class="scroll"><table id="results"></table></div>
+</section>
 
-<h2>The fix</h2><ul><li>A readiness probe on /, so a pod only gets traffic when that works.</li><li>Wait 5 seconds before stopping. In that time the pod still answers, and everybody learns that it&#39;s leaving.</li></ul><pre>spec:
-  template:
-    spec:
-      containers:
-        - name: shop
-          readinessProbe:
-            httpGet:
-              path: /
-              port: http
-            failureThreshold: 3
-            periodSeconds: 2
-            timeoutSeconds: 1
-          lifecycle:
-            preStop:
-              sleep:
-                seconds: 5
-</pre>
-<p class="soft">The first rollout after this change still loses requests, because the old pods still leave in the old way.</p>
+<section aria-labelledby="own">
+  <h2 id="own">Test your own deployment</h2>
+  <pre>go install github.com/builtbyshailendra/drop-test@latest
+drop-test deploy/shop --path /cart</pre>
+  <p>Drop Test makes a copy of your deployment and leaves the original alone. It sends the copy 100 requests a second, rolls out a new version in the middle of them, and explains every request that gets dropped. Then it writes the fix, and tries it on the copy to prove that it works. It can also do that in your checks on GitHub.</p>
+  <p><a href="https://github.com/builtbyshailendra/drop-test">The code and ready-made programs</a> are on GitHub. Here is <a href="report.html">a full report</a> of another shop.</p>
+</section>
+</div>
 
+<section aria-labelledby="surprises">
+  <h2 id="surprises">What surprised me</h2>
+  <dl>
+    <div>
+      <dt>A clean stop isn't enough</dt>
+      <dd>A program can finish all its work before it ends, and requests still get dropped. Kubernetes tells the pod to stop and takes it out of the service at the same moment, but the machines that pass requests on hear about it later. So the pod has to wait first.</dd>
+    </div>
+    <div>
+      <dt>Without any pod, most requests hang</dt>
+      <dd>I expected that they would be refused at once. But Linux sends each client only about one refusal a second. In a test with 100 connections, 11 were refused, and 89 heard nothing. They try again every second until a pod is there, or until somebody gives up.</dd>
+    </div>
+    <div>
+      <dt>Waiting doesn't help open connections</dt>
+      <dd>A connection that's already open stays with its old pod until the end. If the program ends at once, it cuts them off, also after a wait. Browsers and most libraries then send the request again by themselves. Others show an error.</dd>
+    </div>
+    <div>
+      <dt>The first rollout with the fix still drops requests</dt>
+      <dd>The old pods were started with the old settings, so they still leave in the old way. The second rollout is the clean one.</dd>
+    </div>
+  </dl>
+</section>
+
+<section class="right" aria-labelledby="right">
+  <h2 id="right">Is it right?</h2>
+  <p>The count is measured. The reasons are worked out from outside, so I checked them against the kernel, which writes down where it sends each new connection. For 384 of 407 dropped requests, Drop Test blamed the right side, old pods or new ones. The other 23 fell into moments when both were deaf, and those it splits evenly.</p>
+  <p>I also planted eleven mistakes in a shop, one at a time. Drop Test has to name each of them again <a href="https://github.com/builtbyshailendra/drop-test#what-it-finds">whenever the code changes</a>.</p>
+</section>
+</main>
+<footer><p>Made by <a href="https://builtbyshailendra.github.io/">Shailendra Singh</a>. The code is under the MIT licence.</p></footer>
+<script src="rollouts.js"></script>
+<script src="page.js"></script>
+</body>
 </html>

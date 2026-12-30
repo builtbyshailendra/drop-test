@@ -4,9 +4,11 @@ Your deployment works. But does it lose requests every time you update it?
 
 Drop Test makes a copy of your deployment, sends it requests, and rolls out a new version in the middle of them. It counts the requests that get lost, explains every one, and writes the fix. Then it tries the fix on the copy to prove that it works.
 
-![For each pod, one bar for the time when Kubernetes sends it traffic and one for the time when it answers. Requests are lost where the bars don't match.](docs/report.png)
+**[Try it in your browser](https://builtbyshailendra.github.io/drop-test/)**: change the settings of a deployment, and watch a real rollout with exactly those settings.
 
-**That picture is the whole idea.** For each pod there are two bars: when Kubernetes sends it traffic, and when it answers. Requests get lost where the first bar sticks out. [See the full report](https://builtbyshailendra.github.io/drop-test/).
+[![A deployment with switches on its settings, and a rollout in which old and new pods drop requests. The dropped requests pile up at the bottom](docs/page.png)](https://builtbyshailendra.github.io/drop-test/)
+
+**That picture is the whole idea.** For each pod there are two bars: when Kubernetes sends it traffic, and when it answers. Requests get lost where the first bar sticks out.
 
 ```
 $ drop-test deploy/shop
@@ -26,6 +28,10 @@ Trying a fix on the copy: A readiness probe on /, so a pod only gets traffic whe
   0 of 2,097 requests were lost while a new version was rolled out. So the true share is very likely below 0.14%.
 ```
 
+With `--html report.html`, it writes [a report with pictures](https://builtbyshailendra.github.io/drop-test/report.html):
+
+![The same rollout before and after the fix. Before, requests are lost where a pod gets traffic and doesn't answer. After, the bars match](docs/report.png)
+
 ## Use it
 
 You need `kubectl` that can reach your cluster, and Go to build it:
@@ -37,7 +43,7 @@ drop-test deploy/shop --path /cart
 
 There are ready-made programs under [Releases](https://github.com/builtbyshailendra/drop-test/releases). Choose a `--path` that does real work, because `/health` often says yes too early.
 
-`--do scale` scales down and up again, and `--do evict` evicts a pod like a node drain does. `--html report.html` writes the report with pictures.
+`--do scale` scales down and up again, and `--do evict` evicts a pod like a node drain does.
 
 ### In your checks on GitHub
 
@@ -73,8 +79,9 @@ I planted eleven mistakes in a small web shop on a real cluster, one at a time. 
 | Nothing, the shop is healthy | 0 of 1,797 | Nothing | |
 <!-- /mistakes -->
 
-Three of these surprised me:
+What surprised me:
 
+- **Without any pod, most requests aren't refused. They hang.** Linux sends each client only about one refusal a second (`net.ipv4.icmp_ratelimit`). I opened 100 connections to a service without pods: 11 were refused, and 89 heard nothing. With that limit switched off, all 100 were refused at once. So a rollout can lose little and still make hundreds of people wait. The report says how many had to wait, and for how long.
 - **Waiting before the stop doesn't help open connections.** Everybody recommends a `preStop` sleep. It moves new connections away, but a connection that's already open stays with its old pod until the end. Only the program itself can end it cleanly.
 - **The first rollout with the fix still loses requests.** The old pods still leave in the old way. The second rollout is the clean one.
 - **One pod, taken away before the new one is there, can still lose nothing.** While no other pod is ready, Kubernetes keeps sending requests to the one that's leaving. That works as long as it waits longer than the new one needs to start.
@@ -111,8 +118,10 @@ Go, without any library outside the standard one. It talks to the cluster throug
 | [internal/trial](internal/trial) | Makes the copy, makes the change, and puts everything on one timeline |
 | [internal/why](internal/why) | Finds the reason for each lost request |
 | [internal/fix](internal/fix) | Turns reasons into a patch, or into advice for the program |
-| [e2e](e2e) | The planted mistakes, and the comparison with the kernel |
+| [e2e](e2e) | The planted mistakes, the comparison with the kernel, and the recorder for the web page |
 
 One trap that I fell into: my knocks used to share the range of local ports with the test requests. The kernel then mixed up some of the connections, and Drop Test caused losses that it couldn't explain. Now knocks have their own range, and every trial gets a new helper pod.
+
+The web page shows 24 combinations of settings. [e2e/record.py](e2e/record.py) recorded them on a real cluster, three times each. Its fonts are Big Shoulders Stencil, Barlow and Red Hat Mono, under the [SIL Open Font License](docs/fonts-license.txt).
 
 MIT licence.
