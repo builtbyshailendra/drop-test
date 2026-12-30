@@ -78,6 +78,11 @@ func TestOneReasonForEachLoss(t *testing.T) {
 		"cut on a new connection, when no pod has gone away": {
 			func(_ *trial.Timeline, o, _, _ *trial.Pod) { o.Gone = 30 },
 			lost(20, 9.5, agent.Cut), Unknown, ""},
+		"refused when a new pod listened within the measuring error, and an old one just stopped": {
+			func(_ *trial.Timeline, _, _, n *trial.Pod) {
+				n.Sent, n.Hears, n.Works = span(5, never), span(5.01, never), span(5.01, never)
+			},
+			lost(5.03, 0, agent.Refused), TooSoon, "old"},
 		"refused by a new pod that doesn't listen yet": {
 			func(_ *trial.Timeline, _, _, n *trial.Pod) {
 				n.Sent, n.Hears, n.Works = span(4, never), span(5.5, never), span(5.5, never)

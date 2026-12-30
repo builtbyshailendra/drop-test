@@ -45,7 +45,7 @@ jobs:
       - name: Compare the blame with the kernel's own records
         run: |
           docker exec kind-control-plane sh -c 'command -v conntrack' && kubectl create namespace blame && kubectl -n blame apply -f e2e/shop.yaml && kubectl -n blame rollout status deploy/shop
-          go build -o drop-test . && python3 e2e/blame.py --kernel "docker exec kind-control-plane" \
+          go build -o drop-test . && python3 e2e/blame.py --kernel "docker exec kind-control-plane" --times 5 \
             ./drop-test deploy/shop -n blame --no-fix --helper-image copy:busybox:1.37 --json blame.json
 
   action:

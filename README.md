@@ -45,6 +45,19 @@ There are ready-made programs under [Releases](https://github.com/builtbyshailen
 
 `--do scale` scales down and up again, and `--do evict` evicts a pod like a node drain does.
 
+**What is a good answer?** Everything below 500, unless you say more:
+
+- `--expect 200` takes nothing else. That's important for gateways: one that doesn't know its routes yet answers 404.
+- `--contain "the end"` wants to see this text. So you notice when a long answer is cut off, even if it looks complete.
+- `--data '{"n": 1}'` sends a body, as a POST. `--header "Host: shop.example"` sets a header.
+- `--check /health` names a cheap page that shows if a pod works, in case the real one is slow or costs money.
+
+**Your real update.** In a test cluster, Drop Test can watch the update that you'd make in production:
+
+```
+drop-test deploy/shop --live --with "helm upgrade shop ./chart --set image.tag=v2"
+```
+
 ### In your checks on GitHub
 
 The job fails if a rollout loses requests, and the summary shows why and how to fix it.
@@ -60,7 +73,7 @@ The deployment has to run already, for example in a [kind](https://kind.sigs.k8s
 
 ## What it finds
 
-I planted eleven mistakes in a small web shop on a real cluster, one at a time. Drop Test has to name each one. Where a setting can solve it, its fix has to bring the losses to zero. A twelfth shop is healthy, and there it has to stay quiet. All of this runs again on every change, on two versions of Kubernetes.
+I planted twelve mistakes in a small web shop on a real cluster, one at a time. Drop Test has to name each one. Where a setting can solve it, its fix has to bring the losses to zero. A thirteenth shop is healthy, and there it has to stay quiet. All of this runs again on every change, on two versions of Kubernetes.
 
 <!-- mistakes -->
 | Planted mistake | Lost | What Drop Test said | Lost with its fix |
@@ -68,6 +81,7 @@ I planted eleven mistakes in a small web shop on a real cluster, one at a time. 
 | No probe and no wait, straight from a tutorial | 107 of 914 | New pods get traffic before they listen, and old pods stop too soon | 0 of 2,097 |
 | No readiness probe | 76 of 1,355 | New pods get traffic before they listen | 0 of 2,098 |
 | A readiness probe that says yes too early | 59 of 1,818 | The probe asks for `/alive`, which says yes before `/` works | 0 of 2,679 |
+| Ready before it knows its pages, so it answers 404 | 66 of 1,755 | The probe says yes before `/` works, and until then the pods answer 404 | 0 of 2,718 |
 | No wait before the stop | 30 of 1,235 | Old pods stop while requests are still on their way | 0 of 1,796 |
 | Too little time to finish | 5 of 1,817 | Pods get 5 s to finish, and some requests need longer | 0 of 2,399 |
 | All pods replaced at once | 136 of 1,395 | For a while no pod at all got traffic | 0 of 1,836 |
@@ -90,9 +104,9 @@ What surprised me:
 
 **The count** is measured. Requests go out at a steady pace, half of them over new connections and half over open ones. "0 lost" comes with a limit: after 2,000 good requests, the true share is very likely below 0.15%.
 
-**The reasons** come from two things that are watched for each pod, 50 times a second: is it in the service, and does it answer? I checked the reasons against the kernel, which writes down where it sends each new connection. For 384 of 407 lost requests, Drop Test blamed the right side, old pods or new pods. The other 23 fell into moments when an old pod and a new one were both deaf. Then nobody can tell from outside which of them got a request, so they share the blame equally. That keeps the totals right: 11 of those mistakes went one way and 12 the other.
+**The reasons** come from two things that are watched for each pod, 50 times a second: is it in the service, and does it answer? I checked the reasons against the kernel, which writes down where it sends each new connection. In ten rollouts, Drop Test blamed the right side, old pods or new pods, for 808 of 898 lost requests. The other 90 fell into moments when an old pod and a new one were both deaf. Then nobody can tell from outside which of them got a request, so they share the blame equally. That keeps the totals roughly right: 53 of those mistakes went one way and 37 the other.
 
-**A request that is sent twice isn't counted as lost.** When an open connection closes at the very moment it's used again, HTTP lets a client send a GET once more, and browsers and most libraries do. The report says how often that happened. With `--method POST` it counts as lost.
+**A request that is sent twice isn't counted as lost.** Before Drop Test uses an open connection again, it looks if the server has closed it, like browsers and libraries do. But when it closes at the very moment it's used again, HTTP lets a client send a GET once more, and browsers and most libraries do. The report says how often that happened. With `--method POST` it counts as lost.
 
 ## What it does to your cluster
 

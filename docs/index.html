@@ -115,8 +115,8 @@ drop-test deploy/shop --path /cart</pre>
 
 <section class="right" aria-labelledby="right">
   <h2 id="right">Is it right?</h2>
-  <p>The count is measured. The reasons are worked out from outside, so I checked them against the kernel, which writes down where it sends each new connection. For 384 of 407 dropped requests, Drop Test blamed the right side, old pods or new ones. The other 23 fell into moments when both were deaf, and those it splits evenly.</p>
-  <p>I also planted eleven mistakes in a shop, one at a time. Drop Test has to name each of them again <a href="https://github.com/builtbyshailendra/drop-test#what-it-finds">whenever the code changes</a>.</p>
+  <p>The count is measured. The reasons are worked out from outside, so I checked them against the kernel, which writes down where it sends each new connection. In ten rollouts, Drop Test blamed the right side, old pods or new ones, for 808 of 898 dropped requests. The other 90 fell into moments when both were deaf, and those it splits evenly.</p>
+  <p>I also planted twelve mistakes in a shop, one at a time. Drop Test has to name each of them again <a href="https://github.com/builtbyshailendra/drop-test#what-it-finds">whenever the code changes</a>.</p>
 </section>
 </main>
 <footer><p>Made by <a href="https://builtbyshailendra.github.io/">Shailendra Singh</a>. The code is under the MIT licence.</p></footer>

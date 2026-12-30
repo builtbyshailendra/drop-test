@@ -130,8 +130,11 @@ func one(t *trial.Timeline, r trial.Request, grace float64, n int) (reason, pod 
 			return Nobody, ""
 		}
 		early, late := starting(t, from), leaving(t, from)
-		if r.Kind != agent.Refused && late != nil {
-			early = nil
+		if late != nil {
+			// A gap that is smaller than the measuring error doesn't prove anything, if there is a better explanation.
+			early = slices.DeleteFunc(early, func(p *trial.Pod) bool {
+				return r.Kind != agent.Refused || trial.First(p.Hears)-trial.First(p.Sent) <= slack
+			})
 		}
 		if len(early) > 0 {
 			// A pod whose program has just ended refuses too, for a moment. Any of them may have got the request, so they take
