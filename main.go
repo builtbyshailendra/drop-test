@@ -142,6 +142,10 @@ func main() {
 		fmt.Fprintln(os.Stderr, "drop-test: --with changes the real deployment, so it needs --live, and it can't be used together with --do")
 		os.Exit(2)
 	}
+	if err := checkOptions(o); err != nil {
+		fmt.Fprintln(os.Stderr, "drop-test:", err)
+		os.Exit(2)
+	}
 	names = append(names, f.Args()...)
 	if len(names) != 1 {
 		f.Usage()
@@ -156,6 +160,27 @@ func main() {
 	}
 	stop()
 	os.Exit(code)
+}
+
+// checkOptions refuses what can only give a meaningless run, before anything is created in the cluster.
+func checkOptions(o options) error {
+	switch {
+	case o.rate < 1:
+		return errors.New("--rate must be at least 1 request a second. With none, nothing can be lost, and nothing is measured")
+	case o.allow < 0:
+		return errors.New("--allow can't be negative")
+	case o.keep < 0:
+		return errors.New("--keep can't be negative")
+	case o.replicas < 0:
+		return errors.New("--replicas can't be negative")
+	case o.timeout <= 0:
+		return errors.New("--timeout must be longer than 0")
+	case o.wait <= 0:
+		return errors.New("--wait must be longer than 0")
+	case o.do != "rollout" && o.do != "scale" && o.do != "evict":
+		return fmt.Errorf("--do must be rollout, scale or evict, not %q", o.do)
+	}
+	return nil
 }
 
 func run(ctx context.Context, name string, o options) (code int, err error) {
@@ -253,6 +278,9 @@ func run(ctx context.Context, name string, o options) (code int, err error) {
 		round := report.Round{Timeline: line, Finding: why.Explain(line, deployment, target, o.path), Fixed: fixed}
 		r.Rounds = append(r.Rounds, round)
 		report.Trial(os.Stdout, round, color)
+		if !report.Measured(round) {
+			return errors.New("no request was sent, so nothing was measured. Is the helper pod able to reach the service?")
+		}
 		return nil
 	}
 	if err := try(false); err != nil {

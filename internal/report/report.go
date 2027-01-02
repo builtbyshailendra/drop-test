@@ -46,12 +46,19 @@ func (r *Result) Proven() bool { return r.last().Fixed && r.last().Good() }
 
 var what = map[string]string{"rollout": "a new version was rolled out", "scale": "it was scaled down and up again", "evict": "one pod was evicted, like in a node drain"}
 
+// Measured says that requests were sent, so the count means something. Pods
+// that don't start are a finding of their own.
+func Measured(r Round) bool { return r.Timeline.What == "start" || len(r.Timeline.Requests) > 0 }
+
 // Count says how many requests were lost, and how sure that is when it's none.
 func Count(r Round) string {
 	if r.Timeline.What == "start" {
 		return "The pods don't start, so nothing could be sent to them"
 	}
 	lost, all := len(r.Finding.Lost), len(r.Timeline.Requests)
+	if all == 0 {
+		return "No request was sent while " + what[r.Timeline.What] + ", so nothing was measured"
+	}
 	s := fmt.Sprintf("%s of %s requests were lost while %s", thousands(lost), thousands(all), what[r.Timeline.What])
 	if lost == 0 && all > 0 {
 		// with none in n, the true share is below 3/n with 95% certainty
